@@ -1,0 +1,11 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "companies": {
+      "$company": {
+        ".read": "auth != null && auth.token.email_verified == true && root.child('access').child($company).child(auth.uid).val() > now"
+      }
+    }
+  }
+}

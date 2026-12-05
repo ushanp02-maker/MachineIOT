@@ -1,0 +1,13 @@
+.env
+.env.local
+**/.env.local
+*.local.json
+service-account*.json
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+.pytest_cache/
+.firebase/
+*-debug.log
