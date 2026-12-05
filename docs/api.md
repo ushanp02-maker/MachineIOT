@@ -44,3 +44,5 @@ A claim code expires in 15 minutes and becomes unusable on success. Save the ret
 ```
 
 Omit sensor groups and individual features that were unavailable. The server derives availability and synthetic provenance. Vibration acceleration and RMS use m/s² with per-window static gravity removed, gyro uses degrees per second, frequencies and spectral centroid use Hz, and crest factor is dimensionless. Temperature uses Celsius with optional change in Celsius per minute. Sound RMS and peak are relative full-scale linear amplitudes from 0 to 1. Band energy is relative squared amplitude. Battery percentage is optional and valid only with measurement hardware. RSSI uses dBm. New shapes should increment the schema version collaboratively.
+
+`GET /devices/{id}/connections` lists connection-state transitions. `GET /reports/hourly?machine={id}` lists persisted hourly aggregates by data source. Platform operators can register and administratively disable a hardware identifier with `POST /platform/devices`. This keeps hardware inventory separate from company pairing and data access.

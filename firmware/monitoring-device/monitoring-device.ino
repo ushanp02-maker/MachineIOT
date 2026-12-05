@@ -237,13 +237,16 @@ void loop() {
   payload["sequence"] = sequence++;
   payload["schemaVersion"] = 1;
   payload["measuredAt"] = timestamp;
+  const uint32_t conversionStarted = millis();
   temperature.requestTemperatures();
   vibration(payload);
   microphone(payload);
-  if (!temperature.isConversionComplete()) delay(300);
-  const float surface = temperature.getTempCByIndex(0);
-  if (surface != DEVICE_DISCONNECTED_C && surface > -55 && surface <= 125) {
-    payload["temperature"]["temperatureC"] = surface;
+  while (!temperature.isConversionComplete() && millis() - conversionStarted < 800) delay(20);
+  if (temperature.isConversionComplete() && temperature.getDeviceCount() > 0) {
+    const float surface = temperature.getTempCByIndex(0);
+    if (surface != DEVICE_DISCONNECTED_C && surface >= -55 && surface <= 125) {
+      payload["temperature"]["temperatureC"] = surface;
+    }
   }
   payload["status"]["firmware"] = "monitoring-example-0.1";
   payload["status"]["rssi"] = WiFi.RSSI();

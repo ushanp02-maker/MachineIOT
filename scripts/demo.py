@@ -6,10 +6,16 @@ from pathlib import Path
 import secrets
 import time
 import uuid
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from synthetic import SCENARIOS, generator, reading
+
+class APIError(RuntimeError):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
 
 DEFAULT_STATE = Path(".demo.local.json")
 BASE = os.getenv("API_URL", "http://localhost:8086") + "/api"
@@ -31,7 +37,7 @@ def call(url, body=None, *, token=None, company=None, method=None):
             raw = response.read()
             return json.loads(raw) if raw else None
     except HTTPError as error:
-        raise RuntimeError(f"{request.get_method()} {url}: HTTP {error.code} {error.read().decode()}") from error
+        raise APIError(error.code, f"{request.get_method()} {url}: HTTP {error.code} {error.read().decode()}") from error
 
 
 def identity(action, payload):
@@ -87,6 +93,23 @@ def provision(path):
     print(f"Created {', '.join(EMAILS)}. Credentials are in {path}; keep that file local.")
 
 
+def submit_reading(payload, credential, interval):
+    for attempt in range(4):
+        try:
+            call(BASE + "/iot/telemetry", payload, token=credential)
+            return
+        except APIError as error:
+            if error.status not in (429, 502, 503, 504):
+                raise
+            failure = error
+        except (URLError, TimeoutError) as error:
+            failure = error
+        if attempt == 3:
+            raise failure
+        print("Telemetry temporarily unavailable. Retrying the same event.", flush=True)
+        time.sleep(max(1, min(10, interval)))
+
+
 def publish(state, interval, scenario, target, rate, seed, calibrate_first, count):
     rng = generator(seed)
     devices = []
@@ -116,7 +139,7 @@ def publish(state, interval, scenario, target, rate, seed, calibrate_first, coun
                 # Add a run identifier so deterministic measurements can be published across successive processes.
                 payload["eventId"] = str(uuid.uuid4())
                 payload["sequence"] = step
-                call(BASE + "/iot/telemetry", payload, token=device["credential"])
+                submit_reading(payload, device["credential"], interval)
             if calibrate_first and step == 12:
                 token = login(group["email"], state["password"])
                 endpoint = BASE + f"/calibrations/{sessions[device['id']]}"

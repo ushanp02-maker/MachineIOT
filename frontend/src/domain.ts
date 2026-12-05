@@ -3,7 +3,7 @@ export type Membership = { id: string; name: string; role: 'ADMIN' | 'TECHNICIAN
 export type Profile = { uid: string; email: string; memberships: Membership[]; platformAdmin: boolean }
 export type Machine = {
   id: string; name: string; type: string; details: RecordRow; device_id?: string
-  device_active?: boolean; last_seen?: string; synthetic?: boolean
+  device_active?: boolean; last_seen?: string; last_measurement?: string; assigned_at?: string; synthetic?: boolean
 }
 export type Reading = {
   eventId: string; machineId: string; deviceId: string; measuredAt: string; synthetic: boolean
@@ -25,17 +25,26 @@ export function value(reading: Reading, metric: typeof metrics[number]) {
   return reading.sound?.soundRms
 }
 
+function asUtc(input: string) {
+  return new Date(input.includes('T') && !/Z$|[+-]\d\d:\d\d$/.test(input) ? input + 'Z' : input)
+}
+
 export function clock(input: string) {
-  const time = new Date(input.includes('T') && !input.endsWith('Z') && !/[+-]\d\d:\d\d$/.test(input) ? input + 'Z' : input)
+  const time = asUtc(input)
   return Number.isNaN(time.getTime()) ? input : time.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export function machineStatus(machine: Machine, reading?: Reading, prediction?: Prediction, now = Date.now()) {
   if (!machine.device_id) return 'Unassigned'
   if (machine.device_active === false) return 'Disabled'
-  const seen = reading?.measuredAt || machine.last_seen
-  if (!seen) return 'Awaiting connection'
-  const timestamp = /Z$|[+-]\d\d:\d\d$/.test(seen) ? seen : seen + 'Z'
-  if (now - new Date(timestamp).getTime() > Number(import.meta.env.VITE_STALE_SECONDS || 30) * 1000) return 'Offline'
+  const mounted = machine.assigned_at ? asUtc(machine.assigned_at).getTime() : 0
+  const validReading = reading?.deviceId === machine.device_id && asUtc(reading.measuredAt).getTime() >= mounted ? reading : undefined
+  const lastSeen = machine.last_seen || validReading?.measuredAt
+  if (!lastSeen) return 'Awaiting connection'
+  const staleAfter = Number(import.meta.env.VITE_STALE_SECONDS || 30) * 1000
+  if (now - asUtc(lastSeen).getTime() > staleAfter) return 'Offline'
+  const measurement = validReading?.measuredAt || machine.last_measurement
+  if (!measurement || now - asUtc(measurement).getTime() > staleAfter) return 'Stale data'
+  if (prediction && asUtc(prediction.created_at).getTime() < mounted) return 'Uncalibrated'
   return prediction?.result.condition || 'Uncalibrated'
 }

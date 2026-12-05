@@ -119,7 +119,7 @@ export function Overview({ company }: { company: Membership }) {
         <div className="fleet-ring" style={{ '--pct': operating ? healthy / operating * 100 + '%' : '0%' } as React.CSSProperties}><div><strong>{healthy}</strong><span>Healthy</span></div></div>
         <div className="legend">{[
           ['Healthy', healthy], ['Needs attention', fleetRows.filter(row => ['Critical','Warning','Inspection recommended'].includes(row.status)).length],
-          ['Uncalibrated or insufficient', fleetRows.filter(row => ['Uncalibrated','Insufficient data'].includes(row.status)).length],
+          ['Uncalibrated or insufficient', fleetRows.filter(row => ['Uncalibrated','Insufficient data','Stale data'].includes(row.status)).length],
           ['Disconnected or unassigned', fleetRows.length - operating],
         ].map(([label, count], index) => <div key={label}><i className={'dot color-' + index} /><span>{label}</span><strong>{count}</strong></div>)}</div>
       </Panel>
@@ -209,7 +209,7 @@ export function MachineDetail({ company, archive }: { company: Membership; archi
   const sample = charted[charted.length - 1]
   const prediction = predictions.data?.[0]
   const status = machineStatus(asset, from || to ? undefined : sample, prediction)
-  const applicable = !['Offline','Disabled','Unassigned','Awaiting connection','Insufficient data','Uncalibrated'].includes(status)
+  const applicable = !['Offline','Disabled','Unassigned','Awaiting connection','Stale data','Insufficient data','Uncalibrated'].includes(status)
   const selected = metrics.find(m => m.id === sensor)
   return <Page eyebrow="MACHINE MONITORING" title={asset.name} description={asset.type + ' · ' + String(asset.details.location || 'Location unspecified')}
     action={company.role === 'ADMIN' && <Link className="button secondary" to={'/machines/' + machine + '/edit'}>Edit machine</Link>}>

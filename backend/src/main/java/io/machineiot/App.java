@@ -47,10 +47,6 @@ public class App {
 
     @Bean
     FirebaseDatabase realtime(FirebaseApp app) {
-        String host = System.getenv("FIREBASE_DATABASE_EMULATOR_HOST");
-        if (host != null) {
-            return FirebaseDatabase.getInstance(app, "http://" + host + "?ns=" + app.getOptions().getProjectId() + "-default-rtdb");
-        }
         return FirebaseDatabase.getInstance(app);
     }
 

@@ -114,7 +114,9 @@ class Workspace {
         data.member(token, company);
         String order = "recent".equals(sort) ? "m.created_at DESC,m.id" : "m.name,m.id";
         return sql.queryForList("""
-            SELECT m.*,a.device_id,d.last_seen,d.active AS device_active,d.synthetic
+            SELECT m.*,a.device_id,a.started_at AS assigned_at,d.last_seen,d.active AS device_active,d.synthetic,
+            (SELECT MAX(r.measured_at) FROM sensor_readings r WHERE r.company_id=m.company_id AND r.machine_id=m.id
+            AND r.device_id=a.device_id AND r.measured_at>=a.started_at) AS last_measurement
             FROM machines m LEFT JOIN device_assignments a ON a.company_id=m.company_id AND a.machine_id=m.id AND a.ended_at IS NULL
             LEFT JOIN devices d ON d.company_id=m.company_id AND d.id=a.device_id
             WHERE m.company_id=? AND NOT m.archived AND INSTR(m.name,?)>0 AND (?='' OR m.type=?)
@@ -133,7 +135,9 @@ class Workspace {
                    @PathVariable String machine) {
         data.member(token, company);
         return decodeMachine(data.one("""
-            SELECT m.*,a.device_id,d.last_seen,d.synthetic,d.active AS device_active FROM machines m
+            SELECT m.*,a.device_id,a.started_at AS assigned_at,d.last_seen,d.synthetic,d.active AS device_active,
+            (SELECT MAX(r.measured_at) FROM sensor_readings r WHERE r.company_id=m.company_id AND r.machine_id=m.id
+            AND r.device_id=a.device_id AND r.measured_at>=a.started_at) AS last_measurement FROM machines m
             LEFT JOIN device_assignments a ON a.company_id=m.company_id AND a.machine_id=m.id AND a.ended_at IS NULL
             LEFT JOIN devices d ON d.company_id=m.company_id AND d.id=a.device_id
             WHERE m.company_id=? AND m.id=? AND NOT m.archived

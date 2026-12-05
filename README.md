@@ -19,10 +19,12 @@ Exact JavaScript dependencies are recorded in the npm lockfile. Python requireme
 
 ## Windows local setup
 
-Install Java 17 JDK, Maven 3.9+, Node.js 22 LTS, Python 3.11 or 3.12, and Docker Desktop with its Linux engine. Run these PowerShell commands from the repository root.
+Install Java 17 JDK, Maven 3.9+, Node.js 22 LTS, Python 3.12, and Docker Desktop with its Linux engine. Run these PowerShell commands from the repository root on first setup. Reuse the same local .env on restart to keep the MySQL credentials in sync with the volume.
 
 ```powershell
-Copy-Item .env.example .env
+$dbPassword = [guid]::NewGuid().ToString('N')
+$analysisKey = [guid]::NewGuid().ToString('N')
+(Get-Content .env.example -Raw).Replace('DB_PASSWORD=', "DB_PASSWORD=$dbPassword").Replace('AI_KEY=', "AI_KEY=$analysisKey") | Set-Content .env
 . .\scripts\load-env.ps1
 docker compose up -d --wait mysql
 npm --prefix frontend ci
@@ -90,6 +92,8 @@ npm --prefix frontend run lint
 npm --prefix frontend run typecheck
 npm --prefix frontend test
 npm --prefix frontend run build
+npx --prefix frontend playwright install chromium
+npm --prefix frontend run test:e2e
 .\.venv\Scripts\python.exe -m pytest -q ai-service
 $env:RUN_INTEGRATION = '1'
 $env:RUN_RTDB_TEST = '1'
@@ -98,6 +102,6 @@ $env:RUN_OFFLINE_TEST = '1'
 .\.venv\Scripts\python.exe ai-service/train.py --output .local-models
 ```
 
-Leave `RUN_RTDB_TEST` unset for archive-polling verification. The integration tests create disposable tenants in the running demo database. The training script emits a grouped held-out evaluation with precision, recall, F1, a confusion matrix, and time-to-threshold absolute error using synthetic experiments. The fitted classifier is an offline artifact. The live workflow uses measured features, thresholds, baseline statistics, and Isolation Forest. It never consumes scenario labels.
+Leave `RUN_RTDB_TEST` unset for archive-polling verification. The integration tests create disposable tenants in the running demo database. The training script emits a grouped held-out evaluation with precision, recall, F1, a confusion matrix, and time-to-threshold absolute error using synthetic experiments. The fitted classifier is an offline artifact. The reference run is recorded in [synthetic model metadata](ai-service/model-metadata.synthetic.json). The live workflow uses measured features, thresholds, baseline statistics, and Isolation Forest. It never consumes scenario labels.
 
 See [architecture](docs/architecture.md), [API and units](docs/api.md), [hardware commissioning](docs/hardware.md), and [production deployment](docs/deployment.md).

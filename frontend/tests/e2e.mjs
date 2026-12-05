@@ -25,7 +25,7 @@ test('company sign-in, machine navigation and incoming telemetry', async () => {
     await page.getByRole('link', { name: 'Machines', exact: true }).click()
     await page.getByRole('link', { name: asset.name, exact: true }).click()
     await page.getByRole('heading', { level: 1, name: asset.name }).waitFor()
-    const temperature = Number((30 + Math.random() * 60).toFixed(2))
+    const temperature = 52.47
     const response = await fetch((process.env.API_URL || 'http://localhost:8086') + '/api/iot/telemetry', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + asset.credential, 'Content-Type': 'application/json' },
