@@ -20,7 +20,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 
-@SpringBootApplication
+@SpringBootApplication(exclude = org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration.class)
 @EnableScheduling
 public class App {
     public static void main(String[] args) {
@@ -30,9 +30,12 @@ public class App {
     @Bean
     FirebaseApp firebase(@Value("${machineiot.project}") String project,
                          @Value("${machineiot.database}") String database) throws IOException {
-        boolean emulator = project.startsWith("demo-")
-                && System.getenv("FIREBASE_AUTH_EMULATOR_HOST") != null
-                && System.getenv("FIREBASE_DATABASE_EMULATOR_HOST") != null;
+        boolean authEmulator = System.getenv("FIREBASE_AUTH_EMULATOR_HOST") != null;
+        boolean databaseEmulator = System.getenv("FIREBASE_DATABASE_EMULATOR_HOST") != null;
+        if (!project.startsWith("demo-") && (authEmulator || databaseEmulator)) {
+            throw new IllegalArgumentException("Firebase emulators require a demo project");
+        }
+        boolean emulator = project.startsWith("demo-") && authEmulator;
         GoogleCredentials credentials = emulator
                 ? GoogleCredentials.create(new AccessToken("owner", Date.from(Instant.now().plusSeconds(86400 * 365))))
                 : GoogleCredentials.getApplicationDefault();
@@ -46,7 +49,7 @@ public class App {
     FirebaseDatabase realtime(FirebaseApp app) {
         String host = System.getenv("FIREBASE_DATABASE_EMULATOR_HOST");
         if (host != null) {
-            return FirebaseDatabase.getInstance(app, "http://" + host + "?ns=" + app.getOptions().getProjectId());
+            return FirebaseDatabase.getInstance(app, "http://" + host + "?ns=" + app.getOptions().getProjectId() + "-default-rtdb");
         }
         return FirebaseDatabase.getInstance(app);
     }

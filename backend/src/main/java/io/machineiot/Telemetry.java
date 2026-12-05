@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import static io.machineiot.Data.*;
@@ -28,16 +29,20 @@ class Telemetry {
     private final JdbcTemplate sql;
     private final FirebaseDatabase realtime;
     private final boolean demo;
+    private final boolean rtdbEnabled;
     private final int staleSeconds;
     private final int retentionDays;
     private final Map<String, long[]> limits = new HashMap<>();
 
     Telemetry(Data data, FirebaseDatabase realtime, @Value("${machineiot.demo}") boolean demo,
-              @Value("${machineiot.stale-seconds}") int staleSeconds, @Value("${machineiot.retention-days}") int retentionDays) {
+              @Value("${machineiot.stale-seconds}") int staleSeconds, @Value("${machineiot.retention-days}") int retentionDays,
+              @Value("${machineiot.rtdb-enabled}") boolean rtdbEnabled) {
         this.data = data;
         this.sql = data.sql;
         this.realtime = realtime;
         this.demo = demo;
+        if (!rtdbEnabled && !demo) throw new IllegalArgumentException("RTDB can only be disabled in demo mode");
+        this.rtdbEnabled = rtdbEnabled;
         this.staleSeconds = staleSeconds;
         this.retentionDays = retentionDays;
     }
@@ -149,6 +154,9 @@ class Telemetry {
             """, device);
         if (!matches(row.get("claim_hash"), field(body, "code", 100))) throw error(401, "Invalid pairing code");
         String hardwareId = field(body, "hardwareId", 100);
+        if (!sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id=? AND NOT active", hardwareId).isEmpty()) {
+            throw error(403, "Hardware identifier disabled by platform");
+        }
         if (row.get("hardware_id") != null && !row.get("hardware_id").equals(hardwareId)) throw error(409, "Hardware identifier differs");
         try {
             sql.update("UPDATE devices SET hardware_id=? WHERE id=?", hardwareId, device);
@@ -171,13 +179,14 @@ class Telemetry {
         String device = uuid(body, "deviceId");
         var credentials = sql.queryForList("""
             SELECT d.company_id,d.synthetic,k.secret_hash FROM devices d JOIN device_credentials k ON k.device_id=d.id
-            JOIN companies c ON c.id=d.company_id WHERE d.id=? AND d.active AND c.active AND NOT k.revoked FOR UPDATE
+            JOIN companies c ON c.id=d.company_id LEFT JOIN platform_devices p ON p.hardware_id=d.hardware_id
+            WHERE d.id=? AND d.active AND c.active AND NOT k.revoked AND COALESCE(p.active,TRUE) FOR UPDATE
             """, device);
         if (credentials.isEmpty() || !auth.startsWith("Bearer ") || auth.length() > 120
                 || !matches(credentials.get(0).get("secret_hash"), auth.substring(7))) throw error(401, "Invalid device credential");
         limit("device:" + device, 120);
         String company = credentials.get(0).get("company_id").toString();
-        boolean synthetic = Boolean.TRUE.equals(credentials.get(0).get("synthetic"));
+        boolean synthetic = enabled(credentials.get(0).get("synthetic"));
         String event = uuid(body, "eventId");
         if (!sql.queryForList("SELECT event_id FROM sensor_readings WHERE device_id=? AND event_id=?", device, event).isEmpty()) {
             return Map.of("duplicate", true, "eventId", event);
@@ -273,8 +282,22 @@ class Telemetry {
     void access(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company) throws Exception {
         data.one("SELECT id FROM companies WHERE id=? FOR UPDATE", company);
         data.member(token, company);
+        if (!rtdbEnabled) throw error(503, "Realtime Database is disabled in this demo");
         realtime.getReference("access/" + company + "/" + token.getUid())
                 .setValueAsync(System.currentTimeMillis() + 60_000).get(4, TimeUnit.SECONDS);
+    }
+
+    void revokeAccess(String company, String uid) {
+        if (!rtdbEnabled) return;
+        String path = "access/" + company + (uid == null ? "" : "/" + uid);
+        try {
+            realtime.getReference(path).removeValueAsync().get(4, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw error(503, "Realtime access revocation interrupted");
+        } catch (Exception e) {
+            throw error(503, "Cannot revoke realtime access");
+        }
     }
 
     @GetMapping("/machines/{machine}/readings")
@@ -293,31 +316,65 @@ class Telemetry {
 
     @Scheduled(fixedDelay = 2000)
     void publish() throws Exception {
+        if (!rtdbEnabled) return;
+        Timestamp cutoff = Timestamp.from(Instant.now().minusSeconds(2));
         var pending = sql.queryForList("""
-            SELECT company_id,device_id,MAX(ingested_at) AS through FROM sensor_readings WHERE NOT published
+            SELECT company_id,device_id,MAX(ingested_at) AS through FROM sensor_readings WHERE NOT published AND ingested_at<=?
             GROUP BY company_id,device_id ORDER BY through LIMIT 20
-            """);
+            """, cutoff);
         for (var device : pending) {
             Object company = device.get("company_id");
             Object id = device.get("device_id");
             var latest = data.one("""
-                SELECT r.payload,d.last_seen,d.active,d.status FROM sensor_readings r JOIN devices d ON d.id=r.device_id
+                SELECT r.payload,DATE_FORMAT(d.last_seen,'%Y-%m-%dT%H:%i:%s.%fZ') AS last_seen,d.active,d.status FROM sensor_readings r JOIN devices d ON d.id=r.device_id
                 WHERE r.company_id=? AND r.device_id=? ORDER BY r.measured_at DESC,r.ingested_at DESC,r.event_id DESC LIMIT 1
                 """, company, id);
             var status = data.parse(latest.get("status"));
-            status.put("lastSeen", ((Timestamp) latest.get("last_seen")).toInstant().toString());
+            status.put("lastSeen", latest.get("last_seen"));
             status.put("active", latest.get("active"));
             realtime.getReference("companies/" + company + "/devices/" + id).updateChildrenAsync(Map.of(
                     "latest", data.parse(latest.get("payload")), "status", status)).get(4, TimeUnit.SECONDS);
-            sql.update("UPDATE sensor_readings SET published=TRUE WHERE company_id=? AND device_id=? AND ingested_at<?",
-                    company, id, Timestamp.from(Instant.now().minusSeconds(2)));
+            sql.update("UPDATE sensor_readings SET published=TRUE WHERE company_id=? AND device_id=? AND ingested_at<=?",
+                    company, id, device.get("through"));
         }
+    }
+
+    @Scheduled(fixedDelay = 5000)
+    @Transactional
+    void connections() {
+        var changes = sql.queryForList("""
+            SELECT * FROM (
+              SELECT d.id,d.company_id,d.connection_state,CASE WHEN NOT d.active THEN 'DISABLED'
+              WHEN a.machine_id IS NULL THEN 'UNASSIGNED' WHEN d.last_seen IS NULL THEN 'AWAITING_CONNECTION'
+              WHEN TIMESTAMPDIFF(SECOND,d.last_seen,UTC_TIMESTAMP(3))>? THEN 'OFFLINE' ELSE 'ONLINE' END AS current_state
+              FROM devices d JOIN companies c ON c.id=d.company_id
+              LEFT JOIN device_assignments a ON a.company_id=d.company_id AND a.device_id=d.id AND a.ended_at IS NULL
+              WHERE c.active
+            ) states WHERE current_state<>connection_state
+            """, staleSeconds);
+        for (var change : changes) {
+            int updated = sql.update("UPDATE devices SET connection_state=? WHERE company_id=? AND id=? AND connection_state=?",
+                    change.get("current_state"), change.get("company_id"), change.get("id"), change.get("connection_state"));
+            if (updated > 0) sql.update("INSERT INTO device_connections(id,company_id,device_id,state) VALUES (?,?,?,?)",
+                    id(), change.get("company_id"), change.get("id"), change.get("current_state"));
+        }
+    }
+
+    @GetMapping("/devices/{device}/connections")
+    Object connectionLog(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                         @PathVariable String device) {
+        data.member(token, company);
+        data.one("SELECT id FROM devices WHERE company_id=? AND id=?", company, device);
+        return sql.queryForList("""
+            SELECT id,state,created_at FROM device_connections WHERE company_id=? AND device_id=?
+            ORDER BY created_at DESC LIMIT 200
+            """, company, device);
     }
 
     @Scheduled(fixedDelay = 3600000, initialDelay = 3600000)
     void retention() {
         if (retentionDays > 0) sql.update("""
-            DELETE FROM sensor_readings WHERE published AND ingested_at < ? LIMIT 10000
-            """, Timestamp.from(Instant.now().minusSeconds(retentionDays * 86400L)));
+            DELETE FROM sensor_readings WHERE (published OR ?) AND ingested_at < ? LIMIT 10000
+            """, !rtdbEnabled, Timestamp.from(Instant.now().minusSeconds(retentionDays * 86400L)));
     }
 }

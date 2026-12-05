@@ -1,0 +1,7 @@
+# Deployment
+
+AWS is a future deployment target. The repository does not create resources. A conventional deployment would put the built React SPA on static hosting, put Spring behind an HTTPS application load balancer, restrict FastAPI to a private network, and use a private MySQL RDS instance. Permit only the public SPA origin in `FRONTEND_ORIGIN`. Publish telemetry to an externally reachable HTTPS API endpoint for provisioned hardware.
+
+Configure Firebase Email/Password authentication, authorized domains, and RTDB for the Firebase project. Deploy `firebase/database.rules.json` with Firebase CLI. Provide Spring with Application Default Credentials for Firebase Admin through a secret manager or a supported workload identity. Set `FIREBASE_PROJECT`, `FIREBASE_DATABASE_URL`, and match them in frontend `VITE_FIREBASE_PROJECT`, `VITE_FIREBASE_DATABASE_URL`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_API_KEY`. Firebase client configuration is public; service credentials are private.
+
+Set unique secrets for `DB_PASSWORD` and `AI_KEY`, use MySQL TLS, omit the Firebase emulator variables, disable demo mode, and leave RTDB enabled. The Vite production build serves from the API origin by default, or accepts an explicit `VITE_API_BASE`. Route search paths to the SPA entry point. Run Flyway in a release job with DDL credentials and monitor archive publication failures. Keep one active scheduler/worker until shared coordination is installed. Apply ingress request-size limits and a shared rate limiter at the deployment edge.

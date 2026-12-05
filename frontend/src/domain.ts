@@ -1,0 +1,41 @@
+export type RecordRow = Record<string, unknown>
+export type Membership = { id: string; name: string; role: 'ADMIN' | 'TECHNICIAN' | 'VIEWER' }
+export type Profile = { uid: string; email: string; memberships: Membership[]; platformAdmin: boolean }
+export type Machine = {
+  id: string; name: string; type: string; details: RecordRow; device_id?: string
+  device_active?: boolean; last_seen?: string; synthetic?: boolean
+}
+export type Reading = {
+  eventId: string; machineId: string; deviceId: string; measuredAt: string; synthetic: boolean
+  temperature?: { temperatureC?: number }; vibration?: { vibrationRms?: number }; sound?: { soundRms?: number }
+}
+export type Prediction = { id: string; machine_id: string; name: string; created_at: string; result: {
+  condition: string; healthScore: number | null; suspected: string[]; actions: string[]
+  dataSource: string; modelVersion: string; evidence: RecordRow
+}}
+export const metrics = [
+  { id: 'temperature', title: 'Temperature', field: 'temperatureC', unit: '°C', color: '#4169e1' },
+  { id: 'vibration', title: 'Vibration', field: 'vibrationRms', unit: 'm/s² RMS', color: '#089e83' },
+  { id: 'sound', title: 'Acoustic', field: 'soundRms', unit: 'relative RMS', color: '#955adc' },
+] as const
+
+export function value(reading: Reading, metric: typeof metrics[number]) {
+  if (metric.id === 'temperature') return reading.temperature?.temperatureC
+  if (metric.id === 'vibration') return reading.vibration?.vibrationRms
+  return reading.sound?.soundRms
+}
+
+export function clock(input: string) {
+  const time = new Date(input.includes('T') && !input.endsWith('Z') && !/[+-]\d\d:\d\d$/.test(input) ? input + 'Z' : input)
+  return Number.isNaN(time.getTime()) ? input : time.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+export function machineStatus(machine: Machine, reading?: Reading, prediction?: Prediction, now = Date.now()) {
+  if (!machine.device_id) return 'Unassigned'
+  if (machine.device_active === false) return 'Disabled'
+  const seen = reading?.measuredAt || machine.last_seen
+  if (!seen) return 'Awaiting connection'
+  const timestamp = /Z$|[+-]\d\d:\d\d$/.test(seen) ? seen : seen + 'Z'
+  if (now - new Date(timestamp).getTime() > Number(import.meta.env.VITE_STALE_SECONDS || 30) * 1000) return 'Offline'
+  return prediction?.result.condition || 'Uncalibrated'
+}

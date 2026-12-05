@@ -1,6 +1,7 @@
 package io.machineiot;
 
 import com.google.firebase.auth.FirebaseToken;
+import org.springframework.beans.factory.annotation.Value;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -13,7 +14,14 @@ import static io.machineiot.Data.*;
 class Workspace {
     private final Data data;
     private final JdbcTemplate sql;
-    Workspace(Data data) { this.data = data; this.sql = data.sql; }
+    private final Telemetry telemetry;
+    private final int machineLimit;
+    Workspace(Data data, Telemetry telemetry, @Value("${machineiot.machine-limit}") int machineLimit) {
+        this.data = data;
+        this.sql = data.sql;
+        this.telemetry = telemetry;
+        this.machineLimit = machineLimit;
+    }
 
     @GetMapping("/health")
     Map<String, Object> health() { return Map.of("database", sql.queryForObject("SELECT 1", Integer.class)); }
@@ -90,6 +98,9 @@ class Workspace {
         data.member(token, company, "ADMIN");
         if (token.getUid().equals(uid)) throw error(400, "Cannot change your own membership");
         if (!(body.get("active") instanceof Boolean active)) throw error(400, "Expected active status");
+        data.one("SELECT id FROM companies WHERE id=? FOR UPDATE", company);
+        data.one("SELECT uid FROM company_memberships WHERE company_id=? AND uid=?", company, uid);
+        if (!active) telemetry.revokeAccess(company, uid);
         if (sql.update("UPDATE company_memberships SET active=? WHERE uid=? AND company_id=?", active, uid, company) == 0) {
             throw error(404, "Membership not found");
         }
@@ -134,6 +145,11 @@ class Workspace {
     Map<String, String> addMachine(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                                    @RequestBody Map<String, Object> body) {
         data.member(token, company, "ADMIN");
+        if (machineLimit > 0) {
+            data.one("SELECT id FROM companies WHERE id=? FOR UPDATE", company);
+            Long count = sql.queryForObject("SELECT COUNT(*) FROM machines WHERE company_id=? AND NOT archived", Long.class, company);
+            if (count != null && count >= machineLimit) throw error(409, "Company machine limit reached");
+        }
         String machine = id();
         sql.update("INSERT INTO machines(id,company_id,name,type,details) VALUES (?,?,?,?,?)",
                 machine, company, field(body, "name", 160), field(body, "type", 80), details(body));
@@ -156,6 +172,9 @@ class Workspace {
         Map<String,Object> out = new LinkedHashMap<>();
         for (String key : List.of("manufacturer", "model", "serial", "installationDate", "location", "description", "operatingStatus")) {
             if (body.containsKey(key) && !"".equals(body.get(key))) out.put(key, field(body, key, 1000));
+        }
+        if (body.get("baselineMode") instanceof String mode && !mode.isBlank()) {
+            out.put("baselineMode", field(body, "baselineMode", 80));
         }
         if (body.get("thresholds") instanceof Map<?,?> limits) {
             Map<String,Object> valid = new HashMap<>();
@@ -184,11 +203,26 @@ class Workspace {
         data.platform(token);
         return switch (section) {
             case "companies" -> sql.queryForList("SELECT id,name,active,created_at FROM companies ORDER BY name");
-            case "devices" -> sql.queryForList("SELECT active,synthetic,COUNT(*) AS total FROM devices GROUP BY active,synthetic");
+            case "devices" -> sql.queryForList("SELECT * FROM platform_devices ORDER BY label");
+            case "device-totals" -> sql.queryForList("SELECT active,synthetic,COUNT(*) AS total FROM devices GROUP BY active,synthetic");
             case "audit" -> sql.queryForList("SELECT * FROM audit_logs WHERE company_id IS NULL ORDER BY created_at DESC LIMIT 100");
             case "status" -> health();
             default -> throw error(404, "Section not found");
         };
+    }
+
+    @PostMapping("/platform/devices")
+    @Transactional
+    void platformDevice(@AuthenticationPrincipal FirebaseToken token, @RequestBody Map<String,Object> body) {
+        data.platform(token);
+        String hardware = field(body, "hardwareId", 100);
+        String label = field(body, "label", 160);
+        boolean active = !Boolean.FALSE.equals(body.get("active"));
+        sql.update("""
+            INSERT INTO platform_devices(hardware_id,label,active) VALUES (?,?,?)
+            ON DUPLICATE KEY UPDATE label=?,active=?
+            """, hardware, label, active, label, active);
+        data.audit(null, token.getUid(), "PLATFORM_DEVICE_UPDATED", hardware);
     }
 
     @PatchMapping("/platform/companies/{company}")
@@ -197,7 +231,8 @@ class Workspace {
                        @RequestBody Map<String,Object> body) {
         data.platform(token);
         if (!(body.get("active") instanceof Boolean active)) throw error(400, "Expected active status");
-        data.one("SELECT id FROM companies WHERE id=?", company);
+        data.one("SELECT id FROM companies WHERE id=? FOR UPDATE", company);
+        if (!active) telemetry.revokeAccess(company, null);
         sql.update("UPDATE companies SET active=? WHERE id=?", active, company);
         data.audit(null, token.getUid(), active ? "COMPANY_ACTIVATED" : "COMPANY_SUSPENDED", company);
     }

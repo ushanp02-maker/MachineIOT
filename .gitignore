@@ -11,3 +11,5 @@ __pycache__/
 .pytest_cache/
 .firebase/
 *-debug.log
+firmware/**/local_config.h
+.local-models/

@@ -14,7 +14,12 @@ import static io.machineiot.Data.*;
 class Maintenance {
     private final Data data;
     private final JdbcTemplate sql;
-    Maintenance(Data data) { this.data = data; this.sql = data.sql; }
+    private final int staleSeconds;
+    Maintenance(Data data, @org.springframework.beans.factory.annotation.Value("${machineiot.stale-seconds}") int staleSeconds) {
+        this.data = data;
+        this.sql = data.sql;
+        this.staleSeconds = staleSeconds;
+    }
 
     @GetMapping("/tasks")
     Object tasks(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company) {
@@ -121,15 +126,30 @@ class Maintenance {
             """, company);
     }
 
+    @GetMapping("/reports/hourly")
+    Object hourly(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                  @RequestParam String machine) {
+        data.member(token, company);
+        data.machine(company, machine);
+        return sql.queryForList("""
+            SELECT hour_start,source,samples,temperature_total/NULLIF(temperature_count,0) AS mean_temperature,
+            vibration_total/NULLIF(vibration_count,0) AS mean_vibration,sound_total/NULLIF(sound_count,0) AS mean_sound
+            FROM telemetry_hourly WHERE company_id=? AND machine_id=? ORDER BY hour_start DESC LIMIT 168
+            """, company, machine);
+    }
+
     @GetMapping("/overview")
     Object overview(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company) {
         data.member(token, company);
         return Map.of("metrics", data.one("""
             SELECT (SELECT COUNT(*) FROM machines WHERE company_id=? AND NOT archived) AS machines,
             (SELECT COUNT(*) FROM devices WHERE company_id=? AND active) AS devices,
+            (SELECT COUNT(*) FROM devices d JOIN device_assignments a ON a.company_id=d.company_id AND a.device_id=d.id
+            AND a.ended_at IS NULL WHERE d.company_id=? AND d.active
+            AND TIMESTAMPDIFF(SECOND,d.last_seen,UTC_TIMESTAMP(3))<=?) AS online,
             (SELECT COUNT(*) FROM maintenance_tasks WHERE company_id=? AND status<>'COMPLETED') AS open_tasks,
             (SELECT COUNT(*) FROM notifications WHERE company_id=? AND severity='CRITICAL' AND NOT resolved) AS critical_alerts
-            """, company, company, company, company));
+            """, company, company, company, staleSeconds, company, company));
     }
 
     @PatchMapping("/settings")

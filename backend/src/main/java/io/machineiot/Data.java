@@ -24,6 +24,10 @@ class Data {
 
     static String id() { return UUID.randomUUID().toString(); }
 
+    static boolean enabled(Object value) {
+        return Boolean.TRUE.equals(value) || value instanceof Number number && number.intValue() != 0;
+    }
+
     static String secret() {
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);

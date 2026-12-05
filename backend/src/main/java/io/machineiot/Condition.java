@@ -137,7 +137,7 @@ class Condition {
             WHERE m.company_id=? AND m.id=? AND NOT m.archived
             """, company, machine);
         var device = config.get("device_id");
-        if (device == null || !Boolean.TRUE.equals(config.get("active"))) return Map.of("condition", "Offline");
+        if (device == null || !enabled(config.get("active"))) return Map.of("condition", "Offline");
         var rows = sql.queryForList("""
             SELECT payload FROM sensor_readings WHERE company_id=? AND machine_id=? AND device_id=? AND measured_at>=?
             AND measured_at>=UTC_TIMESTAMP(3)-INTERVAL 60 MINUTE ORDER BY measured_at DESC,event_id DESC LIMIT 360
@@ -145,16 +145,24 @@ class Condition {
         if (rows.isEmpty()) return Map.of("condition", "Insufficient data");
         var readings = new ArrayList<>(rows.stream().map(row -> data.parse(row.get("payload"))).toList());
         Collections.reverse(readings);
-        var newest = java.time.Instant.parse(readings.get(readings.size() - 1).get("measuredAt").toString());
+        var current = readings.get(readings.size() - 1);
+        var newest = java.time.Instant.parse(current.get("measuredAt").toString());
         if (newest.isBefore(java.time.Instant.now().minusSeconds(staleSeconds))) return Map.of("condition", "Offline");
+        for (String group : List.of("temperature", "vibration", "sound")) {
+            if (!current.containsKey(group) && (!group.equals("sound") || readings.stream().anyMatch(row -> row.containsKey(group)))) {
+                alert(company, machine, "Sensor unavailable: " + group, "WARNING", Map.of("sensor", group));
+            }
+        }
         Map<String,Object> body = new HashMap<>();
         body.put("readings", readings);
-        body.put("thresholds", data.parse(config.get("details")).getOrDefault("thresholds", Map.of()));
+        var details = data.parse(config.get("details"));
+        body.put("thresholds", details.getOrDefault("thresholds", Map.of()));
+        String mode = details.getOrDefault("baselineMode", "").toString();
         sql.queryForList("""
             SELECT b.statistics FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id
             WHERE b.company_id=? AND b.machine_id=? AND s.device_id=? AND s.started_at>=?
-            ORDER BY b.created_at DESC,b.id DESC LIMIT 1
-            """, company, machine, device, config.get("started_at"))
+            AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
+            """, company, machine, device, config.get("started_at"), mode, mode)
                 .stream().findFirst().ifPresent(row -> body.put("baseline", data.parse(row.get("statistics"))));
         Map<?,?> result = call("/analyze", body);
         String prediction = id();
@@ -169,9 +177,6 @@ class Condition {
         if (result.get("evidence") instanceof Map<?,?> evidence) {
             for (String metric : List.of("temperatureC", "vibrationRms", "soundRms")) {
                 if (!(evidence.get(metric) instanceof Map<?,?> detail)) continue;
-                if (Boolean.FALSE.equals(detail.get("available"))) {
-                    alert(company, machine, "Sensor unavailable: " + metric, "WARNING", detail);
-                }
                 if (detail.get("forecast") instanceof Map<?,?> forecast) {
                     if ("Threshold already exceeded".equals(forecast.get("status"))) {
                         alert(company, machine, "Threshold exceeded: " + metric, "CRITICAL", detail);
