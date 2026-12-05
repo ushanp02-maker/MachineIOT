@@ -92,7 +92,7 @@ npm --prefix frontend run lint
 npm --prefix frontend run typecheck
 npm --prefix frontend test
 npm --prefix frontend run build
-npx --prefix frontend playwright install chromium
+.\frontend\node_modules\.bin\playwright.cmd install chromium
 npm --prefix frontend run test:e2e
 .\.venv\Scripts\python.exe -m pytest -q ai-service
 $env:RUN_INTEGRATION = '1'
