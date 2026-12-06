@@ -6,10 +6,12 @@ service-account*.json
 node_modules/
 dist/
 target/
-.venv/
+.venv
 __pycache__/
 .pytest_cache/
 .firebase/
 *-debug.log
 firmware/**/local_config.h
 .local-models/
+/.machineiot/
+/logs/

@@ -17,74 +17,63 @@ MachineIOT monitors industrial assets using independently measured temperature, 
 
 Exact JavaScript dependencies are recorded in the npm lockfile. Python requirements and the Maven POM pin the tested dependency versions. The local database uses MySQL 8.4.
 
-## Windows local setup
+## Run MachineIOT on Windows
 
-Install Java 17 JDK, Maven 3.9+, Node.js 22 LTS, Python 3.12, and Docker Desktop with its Linux engine. Run these PowerShell commands from the repository root on first setup. Reuse the same local .env on restart to keep the MySQL credentials in sync with the volume.
+Double-click the launcher in the repository root, or run its PowerShell counterpart from any directory.
+
+| Launcher | PowerShell | Effect |
+| --- | --- | --- |
+| `start.bat` | `start.ps1` | Start MySQL, Firebase Auth and Realtime Database, FastAPI, Spring Boot, and React. Open [MachineIOT](http://localhost:5173) once ready. |
+| `start-demo.bat` | `start-demo.ps1` | Start or reuse the same stack, then publish synthetic telemetry using the combined deterioration scenario. |
+| `stop.bat` | `stop.ps1` | Stop the managed services in order, save Firebase data, and stop the project MySQL container. Docker Desktop stays open. |
+
+The batch files apply PowerShell's execution-policy override to the launcher process. A launcher reports port conflicts and leaves the application using the port alone. If you have a stack running from the manual commands, export Firebase as described below and shut down those terminals before the first automated launch. Use `stop.bat` before Windows shutdown, logout, or Docker Desktop exit. Service output is in `logs/` and launcher state is in `.machineiot/`.
+
+### One-time setup
+
+Install the Java 17 JDK, Maven 3.9+, Node.js 22 LTS, Python 3.12, and Docker Desktop with the Linux engine and the Docker Compose plugin. Put `mvn`, `node`, `npm`, `py`, and `docker` on PATH. The launcher looks for Java 17 via `JAVA_HOME`, PATH, and common Windows JDK folders. For a custom installation, set `JAVA_HOME` to the Java 17 JDK directory. Start Docker Desktop manually once if it requires first-run setup or uses a custom installation directory.
+
+Run these commands from the repository root when setting up a **new** checkout. Keep the existing `.env`, `.venv`, and installed packages when upgrading a working checkout. If an existing MySQL volume has lost its `.env`, restore the original configuration before starting.
 
 ```powershell
-$dbPassword = [guid]::NewGuid().ToString('N')
-$analysisKey = [guid]::NewGuid().ToString('N')
-(Get-Content .env.example -Raw).Replace('DB_PASSWORD=', "DB_PASSWORD=$dbPassword").Replace('AI_KEY=', "AI_KEY=$analysisKey") | Set-Content .env
-. .\scripts\load-env.ps1
-docker compose up -d --wait mysql
+if (-not (Test-Path .env)) {
+    $dbPassword = [guid]::NewGuid().ToString('N')
+    $analysisKey = [guid]::NewGuid().ToString('N')
+    (Get-Content .env.example -Raw).Replace('DB_PASSWORD=', "DB_PASSWORD=$dbPassword").Replace('AI_KEY=', "AI_KEY=$analysisKey") | Set-Content -Encoding Ascii .env
+}
 npm --prefix frontend ci
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r .\ai-service\requirements.txt
+npx --yes firebase-tools@14.7.0 --version
 ```
 
-Use four PowerShell windows in the repository root. Leave each process running.
+Keep the local endpoints from `.env.example`. The launchers use MySQL on 3306, Firebase Auth on 9099, Realtime Database on 9000, FastAPI on 8100, Spring Boot on 8086, and Vite on 5173. Use `NAME=value` entries for the existing credentials. Startup builds the backend with Maven and reuses the local package caches. The first run can download uncached Maven artifacts, the MySQL image, and the Firebase Realtime Database emulator.
 
-**Terminal 1 · Firebase Authentication and Realtime Database**
+### Preserve existing Firebase and MySQL data
+
+Keep the Compose MySQL volume, the Firebase exports, and `.env` together. For a checkout previously run by hand, place a complete export of its corresponding Auth and Realtime Database emulators in `.firebase/`. If those emulators are still running, export to an empty directory before stopping them. Substitute your existing Firebase project ID if it differs from the template.
 
 ```powershell
-npx --yes firebase-tools@14.7.0 emulators:start --project demo-machineiot --only auth,database
+npx --yes firebase-tools@14.7.0 emulators:export .firebase --project demo-machineiot
 ```
 
-**Terminal 2 · FastAPI**
+The launcher checks that the export contains the Firebase accounts referenced by MySQL. Each graceful shutdown writes a new export under `.machineiot/runs/` and records it for the next launch after validation. The previous export remains available and the MySQL volume is retained. For manual email verification or password reset, view the one-time links through your local Auth emulator's `/emulator/v1/projects/demo-machineiot/oobCodes` endpoint. Keep those links and the local exports private.
 
-```powershell
-. .\scripts\load-env.ps1
-Push-Location ai-service
-..\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8100
-```
-
-**Terminal 3 · Spring Boot and database migrations**
-
-```powershell
-. .\scripts\load-env.ps1
-mvn -f backend/pom.xml spring-boot:run
-```
-
-**Terminal 4 · Web frontend**
-
-```powershell
-npm --prefix frontend run dev
-```
-
-Open `http://localhost:5173`. Firebase prints emulator verification and reset links in Terminal 1. For empty MySQL and a persistent demo across emulator restarts, add `--import .firebase --export-on-exit .firebase` to the emulator command after creating your first export with `npx --yes firebase-tools@14.7.0 emulators:export .firebase --project demo-machineiot`. Keep MySQL's volume and the Firebase export together.
-
-### Sandbox fallback
-
-When a network policy blocks the Realtime Database emulator JAR from `storage.googleapis.com`, start Firebase with `--only auth` and set `$env:RTDB_ENABLED = 'false'` in the backend terminal after loading the environment. The UI polls MySQL telemetry through authenticated API requests. This switch requires demo mode and leaves realtime publication and rules untested. Restore the full workflow by enabling the destination and starting both emulators.
+If shutdown times out, leave the emulators and Docker Desktop running and retry `stop.bat`. If Firebase was forcibly terminated or its export failed, the launcher retains the previous snapshot and blocks an automatic restart. Restore a verified Auth and Realtime Database export from the same MySQL volume before restarting. If you need to recover a stopped run manually, first confirm all its managed processes are stopped and back up the MySQL volume and the local export directories. Keep any earlier `.firebase/` directory separately, place the verified replacement export at `.firebase/`, and move `.machineiot/active.json` and `.machineiot/firebase.json` to a separate backup directory so the launcher can validate and adopt the restored export. Recovery can restore only data present in the matching backup.
 
 ### Demo companies
 
-In a fifth terminal, verify the backend is responding, then seed and publish.
+Demo mode requires `DEMO_ENABLED=true` in `.env`. It seeds Forge Industries and Harbor Works only when neither the saved demo state nor existing demo accounts or companies are present. The first seeded run collects nominal calibration samples before starting deterioration of the first device. Later launches reuse the saved device assignments and published calibration records. If the first calibration was interrupted, check its state in the UI before running calibration again.
 
-```powershell
-. .\scripts\load-env.ps1
-Invoke-RestMethod http://localhost:8086/api/health
-.\.venv\Scripts\python.exe .\scripts\demo.py seed
-.\.venv\Scripts\python.exe .\scripts\demo.py publish --calibrate --scenario combined
-```
+Use `admin@forge.example` or `admin@harbor.example`. The shared local demo password and device credentials are in `.demo.local.json`. Keep that file with the existing data. If seeding was interrupted or the file is missing for existing demo companies, stop the stack and restore the matching state from backup or have the operator review the partial provisioning. The launcher does not recreate those accounts or rewrite their credentials.
 
-Use `admin@forge.example` for Forge Industries or `admin@harbor.example` for Harbor Works. The generated shared **local demo password** is in `.demo.local.json`, alongside local-only device credentials. The publisher calibrates at the nominal load using 13 samples at five-second intervals. It then deteriorates the first device and leaves the others nominal. The UI labels synthetic readings and experimental predictions.
+For a custom scenario, stop the automated publisher with `stop.bat`, launch normal mode, and use `scripts/demo.py publish` manually. For example, `publish --target "Press Drive A" --scenario vibration --rate 2 --interval 5` selects an independent experiment. See the [synthetic generator](scripts/synthetic.py) for supported scenarios. The publisher uses synthetic devices.
 
-Use `publish --target "Press Drive A" --scenario vibration --rate 2 --interval 5` to select an independent machine experiment. Valid scenarios and labels are listed in [the generator](scripts/synthetic.py). Stop the publisher to test offline detection. Physical devices are never targeted by this script.
-
-For an emulator platform administrator, first create a verified Firebase identity and register or join a company as that identity. An operator with MySQL access can then set `users.platform_admin=TRUE` for the exact Firebase UID. The web app and API provide no self-escalation route. Company-level content remains behind membership checks.
+For an emulator platform administrator, first create a verified Firebase identity and register or join a company as that identity. An operator with MySQL access can then set `users.platform_admin=TRUE` for the exact Firebase UID. Company-level content remains behind membership checks.
 
 ## Verification
+
+The launcher lifecycle can be exercised from Linux through `scripts/local-stack.py`. The Windows-only Docker Desktop launch, hidden console and process-job handling, browser launch, and double-click batch execution require a native Windows desktop test.
 
 ```powershell
 mvn -f backend/pom.xml verify
