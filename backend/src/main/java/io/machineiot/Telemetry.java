@@ -137,6 +137,49 @@ class Telemetry {
         data.audit(company, token.getUid(), "DEVICE_UPDATED", device);
     }
 
+    @PostMapping("/platform/devices/transfer")
+    @Transactional
+    void transferHardware(@AuthenticationPrincipal FirebaseToken token, @RequestBody Map<String,Object> body) {
+        data.platform(token);
+        String sourceId = uuid(body, "sourceDeviceId");
+        String targetId = uuid(body, "targetDeviceId");
+        if (sourceId.equals(targetId)) throw error(400, "Choose two different device records");
+
+        var devices = sql.queryForList("""
+            SELECT d.id,d.company_id,d.hardware_id,d.synthetic,d.active,c.active AS company_active
+            FROM devices d JOIN companies c ON c.id=d.company_id
+            WHERE d.id IN (?,?) ORDER BY d.id FOR UPDATE
+            """, sourceId, targetId);
+        if (devices.size() != 2) throw error(404, "Device record not found");
+        var source = devices.stream().filter(row -> sourceId.equals(row.get("id"))).findFirst().orElseThrow();
+        var target = devices.stream().filter(row -> targetId.equals(row.get("id"))).findFirst().orElseThrow();
+        String sourceCompany = source.get("company_id").toString();
+        String targetCompany = target.get("company_id").toString();
+        if (sourceCompany.equals(targetCompany)) throw error(400, "Use machine reassignment within a company");
+        if (!(source.get("hardware_id") instanceof String registered) || enabled(source.get("synthetic"))
+                || enabled(source.get("active")) || !enabled(source.get("company_active"))
+                || enabled(target.get("synthetic")) || !enabled(target.get("active"))
+                || !enabled(target.get("company_active")) || target.get("hardware_id") != null) {
+            throw error(409, "Source must be disabled physical hardware and destination must be a new active physical device");
+        }
+        String[] aliases = HardwareIds.aliases(registered);
+        if (!sql.queryForList("SELECT id FROM devices WHERE id<>? AND hardware_id IN (?,?,?)",
+                sourceId, aliases[0], aliases[1], aliases[2]).isEmpty()) {
+            throw error(409, "Resolve duplicate legacy hardware records before transferring");
+        }
+        revoke(sourceId);
+        revoke(targetId);
+        sql.update("""
+            UPDATE device_assignments SET ended_at=UTC_TIMESTAMP(3)
+            WHERE company_id=? AND device_id=? AND ended_at IS NULL
+            """, sourceCompany, sourceId);
+        sql.update("UPDATE devices SET hardware_id=NULL WHERE id=? AND company_id=?", sourceId, sourceCompany);
+        sql.update("UPDATE devices SET hardware_id=? WHERE id=? AND company_id=?", aliases[0], targetId, targetCompany);
+        data.audit(sourceCompany, token.getUid(), "DEVICE_HARDWARE_RELEASED", sourceId);
+        data.audit(targetCompany, token.getUid(), "DEVICE_HARDWARE_RECEIVED", targetId);
+        data.audit(null, token.getUid(), "DEVICE_HARDWARE_TRANSFERRED", sourceId + ":" + targetId);
+    }
+
     private void revoke(String device) {
         sql.update("""
             UPDATE device_credentials SET revoked=TRUE,secret_hash=NULL,claim_hash=NULL,claim_until=NULL WHERE device_id=?

@@ -194,12 +194,23 @@ export function Platform({ section }: { section: string }) {
   const definition = platformSections[section]
   const data = useData<RecordRow[]>(definition ? '/platform/' + definition.endpoint : '')
   const status = useData<{ database: number }>(section === 'status' ? '/platform/status' : '', undefined, 5000)
+  const [transferred, setTransferred] = useState(false)
   if (section === 'status') return <Page title="System status"><Panel title="Database readiness"><ErrorBox error={status.error} /><div className="callout"><Badge>{status.data?.database === 1 ? 'Online' : 'Awaiting connection'}</Badge></div></Panel></Page>
   if (!definition) return <Empty>Platform section unavailable.</Empty>
   return <Page title={definition.title} description="Platform administration and availability.">
     {section === 'devices' && <Panel title="Register platform hardware"><ActionForm label="Register device" submit={async fields => {
       await api('/platform/devices', undefined, 'POST', fields); data.refresh()
     }}><Field label="Hardware identifier" name="hardwareId" required /><Field label="Device label" name="label" required /></ActionForm></Panel>}
+    {section === 'devices' && <Panel title="Transfer physical hardware">
+      <p>Confirm authorization from both companies. The source administrator must disable the device and the destination must register a new physical device. Existing readings stay with the source company.</p>
+      <ActionForm label="Transfer hardware" submit={async fields => {
+        setTransferred(false)
+        if (!window.confirm('Transfer this hardware and revoke both existing pairing codes?')) return
+        await api('/platform/devices/transfer', undefined, 'POST', fields)
+        setTransferred(true)
+      }}><Field label="Disabled source device UUID" name="sourceDeviceId" required /><Field label="New destination device UUID" name="targetDeviceId" required /></ActionForm>
+      {transferred && <p role="status">Hardware transferred. The destination administrator can issue a fresh pairing code.</p>}
+    </Panel>}
     <Panel title={definition.title}><ErrorBox error={data.error} />
     <Records rows={data.data || []} columns={definition.columns} actions={section === 'companies' ? row =>
       <Action destructive={row.active === true} run={async () => { await api('/platform/companies/' + row.id, undefined, 'PATCH', { active: !row.active }); data.refresh() }}>{row.active ? 'Suspend company' : 'Activate company'}</Action>

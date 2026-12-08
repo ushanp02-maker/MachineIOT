@@ -189,3 +189,41 @@ def test_physical_station_id_and_vibration_only_telemetry(context):
     result = request("/machines/" + machine + "/analyze", admin, company, {})
     assert result["condition"] == "Insufficient data"
     assert result["healthScore"] is None
+
+
+def test_physical_transfer_reserves_hardware_for_destination(context):
+    platform_token = os.environ.get("PLATFORM_TEST_TOKEN")
+    if not platform_token:
+        pytest.skip("requires a platform administrator token for the local emulator")
+    _, source_admin, target_admin, source_company, target_company, source_machine, target_machine = context
+    hardware = "ESP32-02" + uuid.uuid4().hex[:10].upper()
+    source = request("/devices", source_admin, source_company, {"name": "Transfer source"})
+    target = request("/devices", target_admin, target_company, {"name": "Transfer destination"})
+    claim = {"deviceId": source["id"], "hardwareId": hardware, "code": source["code"]}
+    credential = request("/iot/claim", body=claim)["credential"]
+    request("/devices/" + source["id"], source_admin, source_company, {"machineId": source_machine}, "PATCH")
+    original = reading(source["id"], 1, "sensor-disconnect", generator(23))
+    request("/iot/telemetry", credential, body=original)
+
+    transfer = {"sourceDeviceId": source["id"], "targetDeviceId": target["id"]}
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        request("/platform/devices/transfer", source_admin, body=transfer)
+    with pytest.raises(RuntimeError, match="HTTP 409"):
+        request("/platform/devices/transfer", platform_token, body=transfer)
+    request("/devices/" + source["id"], source_admin, source_company, {"active": False}, "PATCH")
+    request("/platform/devices/transfer", platform_token, body=transfer)
+    with pytest.raises(RuntimeError, match="HTTP 401"):
+        request("/iot/telemetry", credential, body=original)
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        request("/iot/claim", body={**claim, "deviceId": target["id"], "code": target["code"]})
+
+    replacement = request("/devices/" + target["id"] + "/claim-code", target_admin, target_company, method="POST")
+    new_claim = {"deviceId": target["id"], "hardwareId": hardware, "code": replacement["code"]}
+    request("/devices/" + target["id"], target_admin, target_company, {"machineId": target_machine}, "PATCH")
+    new_credential = request("/iot/claim", body=new_claim)["credential"]
+    received = reading(target["id"], 1, "healthy", generator(24))
+    request("/iot/telemetry", new_credential, body=received)
+    source_events = request("/machines/" + source_machine + "/readings", source_admin, source_company)
+    target_events = request("/machines/" + target_machine + "/readings", target_admin, target_company)
+    assert original["eventId"] in {event["eventId"] for event in source_events}
+    assert {event["eventId"] for event in target_events} == {received["eventId"]}

@@ -71,6 +71,10 @@ For a custom scenario, stop the automated publisher with `stop.bat`, launch norm
 
 For an emulator platform administrator, first create a verified Firebase identity and register or join a company as that identity. An operator with MySQL access can then set `users.platform_admin=TRUE` for the exact Firebase UID. Company-level content remains behind membership checks.
 
+## Provision a physical ESP32
+
+Flash the shared monitoring firmware once. On first boot, use the board's password-protected setup hotspot and open `http://192.168.4.1` to set Wi-Fi, backend, sensors and pairing information. Reopen setup with the GPIO 13 button to change settings without reflashing. Device-specific `local_config.h` files are no longer used. Follow the [wireless commissioning guide](docs/hardware.md) for Arduino dependencies, Windows networking, credential recovery and physical checks.
+
 ## Verification
 
 The launcher lifecycle can be exercised from Linux through `scripts/local-stack.py`. The Windows-only Docker Desktop launch, hidden console and process-job handling, browser launch, and double-click batch execution require a native Windows desktop test.
@@ -83,6 +87,7 @@ npm --prefix frontend test
 npm --prefix frontend run build
 .\frontend\node_modules\.bin\playwright.cmd install chromium
 npm --prefix frontend run test:e2e
+node --test frontend/tests/provisioning.mjs
 .\.venv\Scripts\python.exe -m pytest -q ai-service
 $env:RUN_INTEGRATION = '1'
 $env:RUN_RTDB_TEST = '1'
