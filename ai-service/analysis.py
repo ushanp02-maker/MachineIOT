@@ -7,7 +7,8 @@ import pandas as pd
 from scipy import stats
 from sklearn.ensemble import IsolationForest
 
-MODEL_VERSION = "statistical-1.0"
+MODEL_VERSION = "statistical-1.1"
+REQUIRED_METRICS = {"temperatureC", "vibrationRms"}
 METRICS = {
     "temperatureC": ("temperature", "Suspected overheating", "Inspect cooling and ventilation."),
     "vibrationRms": ("vibration", "Excessive vibration", "Inspect mounting, alignment and bearings."),
@@ -17,18 +18,32 @@ MIN_SAMPLES = 12
 HORIZON_MINUTES = 24 * 60
 
 
+def measured(row, metric):
+    group = row.get(METRICS[metric][0])
+    value = group.get(metric) if isinstance(group, dict) else None
+    if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value):
+        return value
+    return None
+
+
+def sources(readings):
+    return {"synthetic" if row.get("synthetic") is True else "device" for row in readings}
+
+
 def series(readings, metric):
-    group = METRICS[metric][0]
     samples = {}
     for row in readings:
-        value = row.get(group, {}).get(metric)
-        if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value):
+        value = measured(row, metric)
+        if value is not None:
             time = datetime.fromisoformat(row["measuredAt"].replace("Z", "+00:00")).timestamp()
             samples[time] = float(value)
     return sorted(samples.items())
 
 
 def calibrate(readings):
+    batch_sources = sources(readings)
+    if len(batch_sources) > 1:
+        raise ValueError("Calibration requires readings from a single data source")
     profiles = {}
     floors = {"temperatureC": 0.25, "vibrationRms": 0.015, "soundRms": 0.005}
     for metric, floor in floors.items():
@@ -42,13 +57,13 @@ def calibrate(readings):
             "p05": float(np.percentile(values, 5)), "p95": float(np.percentile(values, 95)),
             "upper": float(mean + 4 * max(std, floor)),
         }
-    if "temperatureC" not in profiles or "vibrationRms" not in profiles:
+    if not REQUIRED_METRICS.issubset(profiles):
         raise ValueError("Collect at least 12 healthy temperature and vibration samples")
     features = []
     axes = list(profiles)
     for row in readings:
-        values = [row.get(METRICS[metric][0], {}).get(metric) for metric in axes]
-        if all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+        values = [measured(row, metric) for metric in axes]
+        if all(v is not None for v in values):
             features.append(values)
     frequencies = {}
     for group in ("vibration", "sound"):
@@ -56,7 +71,8 @@ def calibrate(readings):
         values = [v for v in values if isinstance(v, (int, float))]
         if values:
             frequencies[group] = float(np.median(values))
-    return {"profiles": profiles, "axes": axes, "samples": features[-500:], "medianFrequencyHz": frequencies}
+    return {"profiles": profiles, "axes": axes, "samples": features[-500:], "medianFrequencyHz": frequencies,
+            "dataSource": next(iter(batch_sources))}
 
 
 def forecast(samples, upper, current):
@@ -91,20 +107,25 @@ def analyze(readings, baseline, thresholds):
     result = {"experimental": True, "modelVersion": MODEL_VERSION, "healthScore": None,
               "condition": "Insufficient data", "suspected": [], "evidence": {}, "actions": [],
               "dataSource": "synthetic" if readings and readings[-1].get("synthetic") else "device"}
-    if not baseline:
-        return {**result, "condition": "Uncalibrated"}
+    if len(sources(readings)) > 1:
+        return {**result, "dataSource": "mixed"}
     if not readings:
         return result
-    profiles = baseline["profiles"]
     current = readings[-1]
+    profiles = baseline["profiles"] if baseline else {}
+    required = REQUIRED_METRICS | profiles.keys()
+    if any(measured(current, metric) is None for metric in required):
+        if not baseline:
+            return result
+        return {**result, "evidence": {metric: {"available": measured(current, metric) is not None}
+                                      for metric in sorted(required)}}
+    if not REQUIRED_METRICS.issubset(profiles) or baseline.get("dataSource", result["dataSource"]) != result["dataSource"]:
+        return {**result, "condition": "Uncalibrated"}
     points = {}
     penalties = []
     for metric, profile in profiles.items():
-        group, label, action = METRICS[metric]
-        value = current.get(group, {}).get(metric)
-        if value is None:
-            result["evidence"][metric] = {"available": False}
-            continue
+        _, label, action = METRICS[metric]
+        value = measured(current, metric)
         upper = thresholds.get(metric, profile["upper"])
         samples = series(readings, metric)
         z = (value - profile["mean"]) / profile["scale"]
@@ -131,8 +152,6 @@ def analyze(readings, baseline, thresholds):
                 result["actions"].append("Inspect the machine and verify sensor placement.")
     if len(result["suspected"]) > 1:
         result["suspected"].insert(0, "Combined deterioration")
-    if set(profiles) != set(points):
-        return result
     score = max(0, round(100 - sum(penalties)))
     result["healthScore"] = score
     exceeded = [item for item in result["evidence"].values() if isinstance(item, dict)

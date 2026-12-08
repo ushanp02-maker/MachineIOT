@@ -158,3 +158,34 @@ def test_realtime_rules_and_publication(context):
         call(url + urlencode({**query, "auth": admin_b}))
     with pytest.raises(RuntimeError, match="HTTP (401|403)"):
         call(url + urlencode(query), json.loads('{"eventId":"blocked"}'), method="PUT")
+
+
+def test_physical_station_id_and_vibration_only_telemetry(context):
+    _, admin, _, company, _, _, _ = context
+    nonce = uuid.uuid4().hex[:10].upper()
+    mac = "02" + nonce
+    legacy = "".join(reversed([mac[i:i + 2] for i in range(0, 12, 2)]))
+    canonical = "ESP32-" + mac
+    machine = request("/machines", admin, company, {"name": "Physical vibration test", "type": "Water pump"})["id"]
+    pair = request("/devices", admin, company, {"name": "Physical test monitor"})
+    device = pair["id"]
+    first = request("/iot/claim", body={"deviceId": device, "code": pair["code"], "hardwareId": legacy})
+    replacement = request("/devices/" + device + "/claim-code", admin, company, method="POST")
+    second = request("/iot/claim", body={"deviceId": device, "code": replacement["code"], "hardwareId": canonical})
+    assert second["credential"] != first["credential"]
+    assert next(item for item in request("/devices", admin, company) if item["id"] == device)["hardware_id"] == canonical
+
+    duplicate = request("/devices", admin, company, {"name": "Duplicate physical monitor"})
+    with pytest.raises(RuntimeError, match="HTTP 409"):
+        request("/iot/claim", body={"deviceId": duplicate["id"], "code": duplicate["code"], "hardwareId": canonical})
+    request("/devices/" + device, admin, company, {"machineId": machine}, "PATCH")
+    payload = reading(device, 1, "sensor-disconnect", generator(11))
+    del payload["temperature"]
+    payload["synthetic"] = True  # The registration source must override the payload.
+    request("/iot/telemetry", second["credential"], body=payload)
+    archived = request("/machines/" + machine + "/readings", admin, company)[0]
+    assert archived["synthetic"] is False
+    assert archived["availability"] == {"temperature": False, "vibration": True, "sound": False}
+    result = request("/machines/" + machine + "/analyze", admin, company, {})
+    assert result["condition"] == "Insufficient data"
+    assert result["healthScore"] is None

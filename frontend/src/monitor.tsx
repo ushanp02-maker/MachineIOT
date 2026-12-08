@@ -256,7 +256,7 @@ export function PredictionList({ predictions }: { predictions: Prediction[] }) {
           {Object.entries(p.result.evidence).map(([key, detail]) => {
             const evidence = detail as { available?: boolean; value?: number; deviation?: number; forecast?: { status: string; threshold: number; minutes?: number; slopeIntervalMinutes?: [number, number] } }
             if (typeof detail !== 'object' || detail === null) return <p key={key}>Multivariate anomaly flagged by Isolation Forest.</p>
-            return <div key={key} className="evidence"><strong>{metrics.find(m => m.field === key)?.title || key}</strong><span>{evidence.available ? `${evidence.value} · ${evidence.deviation} baseline deviations` : 'Unavailable'}</span>
+            return <div key={key} className="evidence"><strong>{metrics.find(m => m.field === key)?.title || key}</strong><span>{evidence.available ? (evidence.value === undefined ? 'Available' : `${evidence.value} · ${evidence.deviation} baseline deviations`) : 'Unavailable'}</span>
               {evidence.forecast && <span>{evidence.forecast.status}{evidence.forecast.minutes != null ? ' · ' + evidence.forecast.minutes + ' min' : ''}{evidence.forecast.slopeIntervalMinutes ? ' · slope interval ' + evidence.forecast.slopeIntervalMinutes.join('–') + ' min' : ''}</span>}</div>
           })}</div></details>)}</div>}
   </Panel>

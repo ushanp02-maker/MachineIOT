@@ -84,7 +84,8 @@ class Condition {
             var readings = sql.queryForList("""
                 SELECT r.payload FROM sensor_readings r JOIN calibration_sessions s
                 ON s.company_id=r.company_id AND s.machine_id=r.machine_id AND s.device_id=r.device_id
-                WHERE s.company_id=? AND s.id=? AND r.measured_at>=s.started_at
+                JOIN devices d ON d.company_id=s.company_id AND d.id=s.device_id
+                WHERE s.company_id=? AND s.id=? AND r.measured_at>=s.started_at AND r.synthetic=d.synthetic
                 ORDER BY r.measured_at DESC LIMIT 2000
                 """, company, session).stream().map(r -> data.parse(r.get("payload"))).toList();
             Map<?,?> statistics = call("/baseline", Map.of("readings", readings));
@@ -140,8 +141,8 @@ class Condition {
         if (device == null || !enabled(config.get("active"))) return Map.of("condition", "Offline");
         var rows = sql.queryForList("""
             SELECT payload FROM sensor_readings WHERE company_id=? AND machine_id=? AND device_id=? AND measured_at>=?
-            AND measured_at>=UTC_TIMESTAMP(3)-INTERVAL 60 MINUTE ORDER BY measured_at DESC,event_id DESC LIMIT 360
-            """, company, machine, device, config.get("started_at"));
+            AND synthetic=? AND measured_at>=UTC_TIMESTAMP(3)-INTERVAL 60 MINUTE ORDER BY measured_at DESC,event_id DESC LIMIT 360
+            """, company, machine, device, config.get("started_at"), enabled(config.get("synthetic")));
         if (rows.isEmpty()) return Map.of("condition", "Insufficient data");
         var readings = new ArrayList<>(rows.stream().map(row -> data.parse(row.get("payload"))).toList());
         Collections.reverse(readings);

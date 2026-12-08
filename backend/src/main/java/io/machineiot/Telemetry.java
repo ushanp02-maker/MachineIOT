@@ -58,6 +58,7 @@ class Telemetry {
               AND a.ended_at IS NULL WHERE d.company_id=? ORDER BY d.name
             """, staleSeconds, company).stream().map(row -> {
                 if (row.get("status") != null) row.put("status", data.parse(row.get("status")));
+                if (row.get("hardware_id") instanceof String hardware) row.put("hardware_id", HardwareIds.canonical(hardware));
                 return row;
             }).toList();
     }
@@ -153,15 +154,19 @@ class Telemetry {
             AND k.claim_until>UTC_TIMESTAMP(3) FOR UPDATE
             """, device);
         if (!matches(row.get("claim_hash"), field(body, "code", 100))) throw error(401, "Invalid pairing code");
-        String hardwareId = field(body, "hardwareId", 100);
-        if (!sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id=? AND NOT active", hardwareId).isEmpty()) {
-            throw error(403, "Hardware identifier disabled by platform");
-        }
-        if (row.get("hardware_id") != null && !row.get("hardware_id").equals(hardwareId)) throw error(409, "Hardware identifier differs");
-        try {
-            sql.update("UPDATE devices SET hardware_id=? WHERE id=?", hardwareId, device);
-        } catch (DuplicateKeyException used) {
-            throw error(409, "Hardware identifier already registered");
+        String hardwareId = HardwareIds.canonical(field(body, "hardwareId", 100));
+        if (hardwareDisabled(hardwareId)) throw error(403, "Hardware identifier disabled by platform");
+        if (row.get("hardware_id") instanceof String registered) {
+            if (!HardwareIds.canonical(registered).equals(hardwareId)) throw error(409, "Hardware identifier differs");
+        } else {
+            String[] aliases = HardwareIds.aliases(hardwareId);
+            if (!sql.queryForList("SELECT id FROM devices WHERE hardware_id IN (?,?,?)",
+                    (Object[]) aliases).isEmpty()) throw error(409, "Hardware identifier already registered");
+            try {
+                sql.update("UPDATE devices SET hardware_id=? WHERE id=?", hardwareId, device);
+            } catch (DuplicateKeyException used) {
+                throw error(409, "Hardware identifier already registered");
+            }
         }
         String credential = secret();
         sql.update("""
@@ -178,12 +183,14 @@ class Telemetry {
         limit("ingest:" + request.getRemoteAddr(), 1800);
         String device = uuid(body, "deviceId");
         var credentials = sql.queryForList("""
-            SELECT d.company_id,d.synthetic,k.secret_hash FROM devices d JOIN device_credentials k ON k.device_id=d.id
-            JOIN companies c ON c.id=d.company_id LEFT JOIN platform_devices p ON p.hardware_id=d.hardware_id
-            WHERE d.id=? AND d.active AND c.active AND NOT k.revoked AND COALESCE(p.active,TRUE) FOR UPDATE
+            SELECT d.company_id,d.synthetic,d.hardware_id,k.secret_hash FROM devices d JOIN device_credentials k ON k.device_id=d.id
+            JOIN companies c ON c.id=d.company_id WHERE d.id=? AND d.active AND c.active AND NOT k.revoked FOR UPDATE
             """, device);
         if (credentials.isEmpty() || !auth.startsWith("Bearer ") || auth.length() > 120
                 || !matches(credentials.get(0).get("secret_hash"), auth.substring(7))) throw error(401, "Invalid device credential");
+        if (credentials.get(0).get("hardware_id") instanceof String hardware && hardwareDisabled(hardware)) {
+            throw error(401, "Invalid device credential");
+        }
         limit("device:" + device, 120);
         String company = credentials.get(0).get("company_id").toString();
         boolean synthetic = enabled(credentials.get(0).get("synthetic"));
@@ -224,6 +231,11 @@ class Telemetry {
         sql.update("UPDATE devices SET last_seen=UTC_TIMESTAMP(3),status=? WHERE company_id=? AND id=?",
                 data.json(payload.get("status")), company, device);
         return Map.of("duplicate", false, "eventId", event);
+    }
+
+    private boolean hardwareDisabled(String hardware) {
+        return !sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id IN (?,?,?) AND NOT active",
+                (Object[]) HardwareIds.aliases(hardware)).isEmpty();
     }
 
     private Map<String,Object> validated(Map<String,Object> body) {

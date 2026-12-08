@@ -30,6 +30,8 @@ The frontend uses `/api` through the Vite development proxy. Production should s
 
 A claim code expires in 15 minutes and becomes unusable on success. Save the returned credential securely. Disabling or revoking a device invalidates its previous credential.
 
+Physical ESP32 identifiers use `ESP32-` followed by 12 uppercase hexadecimal Wi-Fi station MAC digits in network order. Claim and platform inventory operations also accept colon-separated station MACs and the previous sketch's byte-reversed 12-digit eFuse encoding. Custom identifiers are preserved. The hardware identifier is metadata, separate from the application UUID and issued credential. Source provenance comes from the registered device. Calibration and forecasting use readings from the same source as that assigned device.
+
 ```json
 {
   "deviceId": "9b3d8058-9cbc-438a-ba62-eb758fce1774",
