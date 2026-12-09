@@ -75,6 +75,10 @@ For an emulator platform administrator, first create a verified Firebase identit
 
 Flash the shared monitoring firmware once. On first boot, use the board's password-protected setup hotspot and open `http://192.168.4.1` to set Wi-Fi, backend, sensors and pairing information. Reopen setup with the GPIO 13 button to change settings without reflashing. Device-specific `local_config.h` files are no longer used. Follow the [wireless commissioning guide](docs/hardware.md) for Arduino dependencies, Windows networking, credential recovery and physical checks.
 
+## Independent machine simulator
+
+The Arduino Uno simulator and its standalone Android Bluetooth controller operate independently of the ESP32 monitor. See the [hardware and bench guide](docs/machine-simulator-hardware.md), [Uno firmware](firmware/machine-simulator/README.md), and [Android build and installation instructions](simulator-controller/README.md).
+
 ## Verification
 
 The launcher lifecycle can be exercised from Linux through `scripts/local-stack.py`. The Windows-only Docker Desktop launch, hidden console and process-job handling, browser launch, and double-click batch execution require a native Windows desktop test.
