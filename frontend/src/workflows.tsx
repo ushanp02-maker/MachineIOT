@@ -1,3 +1,5 @@
+import { ReportDatePicker } from './ReportDatePicker'
+import { downloadPdf } from './pdfExport'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Clipboard, Download } from 'lucide-react'
@@ -138,18 +140,161 @@ export function Notifications({ company }: { company: Membership }) {
 }
 
 export function Reports({ company }: { company: Membership }) {
-  const report = useData<RecordRow[]>('/reports', company.id)
+  const today = new Date().toISOString().slice(0, 10)
+  const earliest = new Date(Date.now() - 89 * 86400000).toISOString().slice(0, 10)
+
+  const [from, setFrom] = useState(
+    new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10)
+  )
+  const [to, setTo] = useState(today)
+  const [period, setPeriod] = useState<{ from: string; to: string; machine: string } | null>(null)
   const [machine, setMachine] = useState('')
-  const hours = useData<RecordRow[]>(machine ? '/reports/hourly?machine=' + machine : '', company.id)
-  return <Page title="Reports & analytics" description="Review seven-day fleet aggregates from archived MySQL telemetry.">
-    <Panel title="Seven-day sensor summary" action={<button className="button secondary small" onClick={() => download('machineiot-report.json', report.data || [])}><Download size={15} /> Export</button>}>
-      <ErrorBox error={report.error} /><Records rows={report.data || []} columns={[[ 'name','Machine'],['readings','Telemetry samples'],['mean_temperature','Mean temperature (°C)'],['mean_vibration','Mean vibration (m/s² RMS)']]} />
+  const [selectedMachine, setSelectedMachine] = useState('')
+  const machineList = useData<RecordRow[]>('/reports', company.id)
+
+  const valid = !!from && !!to && from <= to && from >= earliest && to <= today
+
+  const report = useData<RecordRow[]>(
+    period
+      ? '/reports/range?' + new URLSearchParams(period).toString()
+      : '',
+    company.id
+  )
+
+  const hours = useData<RecordRow[]>(
+    machine ? '/reports/hourly?machine=' + machine : '',
+    company.id
+  )
+
+  const rows = report.data || []
+  const hasData = rows.some(row => Number(row.readings) > 0)
+
+  return <Page title="Reports & analytics"
+    description="Analyze machine performance within a selected date range.">
+
+    <Panel title="Select report period">
+      <div className="filters">
+        <ReportDatePicker
+          label="From Date"
+          value={from}
+          min={earliest}
+          max={today}
+          onChange={date => {
+            setFrom(date)
+            if (date > to) setTo(date)
+          }}
+        />
+
+        <ReportDatePicker
+          label="To Date"
+          value={to}
+          min={from || earliest}
+          max={today}
+          onChange={setTo}
+        />
+
+        <label className="field">
+          Select Machine
+          <select
+            value={selectedMachine}
+            onChange={event => setSelectedMachine(event.target.value)}
+            style={{ minWidth: 180, height: 38 }}>
+            <option value="">All Machines</option>
+            {machineList.data?.map(row =>
+              <option key={String(row.id)} value={String(row.id)}>
+                {String(row.name)}
+              </option>
+            )}
+          </select>
+        </label>
+
+        <button className="button primary" style={{ alignSelf: 'flex-end', height: 38 }} disabled={!valid}
+          onClick={() => {
+            setPeriod({ from, to, machine: selectedMachine })
+            setMachine('')
+            report.refresh()
+          }}>
+          Generate Report
+        </button>
+      </div>
+
+      <p style={{ fontSize: 12, color: '#64748b', padding: '0 17px 14px', margin: 0 }}>Select dates within the last 90 days.</p>
+
+      {!valid && <p role="alert">
+        Please select a valid date range.
+      </p>}
     </Panel>
-    <Panel title="Hourly sensor aggregates" subtitle="Aggregated measurement windows by source">
-      <div className="filters"><label className="field">Machine<select value={machine} onChange={event => setMachine(event.target.value)}><option value="">Select machine</option>
-        {report.data?.map(row => <option key={String(row.id)} value={String(row.id)}>{String(row.name)}</option>)}</select></label></div>
-      <ErrorBox error={hours.error} /><Records rows={hours.data || []} columns={[[ 'hour_start','Hour (UTC)'],['source','Source'],['samples','Samples'],
-        ['mean_temperature','Mean temperature'],['mean_vibration','Mean vibration'],['mean_sound','Mean acoustic']]} />
+
+    {period && <Panel title="Sensor summary"
+      subtitle={period.from + ' to ' + period.to + ' (UTC)'}
+      action={<details style={{ position: 'relative' }}>
+        <summary className="button secondary small"
+          style={{ cursor: 'pointer', listStyle: 'none' }}>
+          <Download size={15} /> Export
+        </summary>
+
+        <div style={{
+          position: 'absolute', right: 0, top: '100%',
+          zIndex: 20, display: 'grid', gap: 6, padding: 8,
+          background: 'white', border: '1px solid #cbd5e1',
+          borderRadius: 8, minWidth: 170
+        }}>
+          <button className="button secondary small"
+            disabled={report.loading || !!report.error || !hasData}
+            onClick={() => download('machineiot-report.json', {
+              company: company.name,
+              from: period.from,
+              to: period.to,
+              timezone: 'UTC',
+              rows
+            })}>
+            Download JSON
+          </button>
+
+          <button className="button secondary small"
+            disabled={report.loading || !!report.error || !hasData}
+            onClick={() => downloadPdf(company.name, rows, period)}>
+            Download PDF
+          </button>
+        </div>
+      </details>}>
+
+      <ErrorBox error={report.error} />
+
+      {report.loading ? <p>Loading report...</p>
+        : !report.error && !hasData
+          ? <p>No data available for the selected period.</p>
+          : <Records rows={rows} columns={[
+              ['name', 'Machine'],
+              ['readings', 'Telemetry samples'],
+              ['mean_temperature', 'Mean temperature (C)'],
+              ['mean_vibration', 'Mean vibration (m/s2 RMS)'],
+              ['mean_sound', 'Mean Sound (RMS)']
+            ]} />}
+    </Panel>}
+
+    <Panel title="Hourly sensor aggregates"
+      subtitle="Recent measurement windows by source (independent of report dates)">
+      <div className="filters">
+        <label className="field">Machine
+          <select value={machine}
+            onChange={event => setMachine(event.target.value)}>
+            <option value="">Select machine</option>
+            {rows.map(row => <option key={String(row.id)}
+              value={String(row.id)}>{String(row.name)}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <ErrorBox error={hours.error} />
+      <Records rows={hours.data || []} columns={[
+        ['hour_start', 'Hour (UTC)'],
+        ['source', 'Source'],
+        ['samples', 'Samples'],
+        ['mean_temperature', 'Mean temperature'],
+        ['mean_vibration', 'Mean vibration'],
+        ['mean_sound', 'Mean Sound (RMS)']
+      ]} />
     </Panel>
   </Page>
 }
