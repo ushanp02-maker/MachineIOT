@@ -301,7 +301,16 @@ export function Reports({ company }: { company: Membership }) {
 
 export function Employees({ company }: { company: Membership }) {
   const [code, setCode] = useState('')
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
   const list = useData<RecordRow[]>(company.role === 'ADMIN' ? '/employees' : '', company.id)
+  const members = list.data || []
+  const query = appliedSearch.trim().toLowerCase()
+
+  const filteredMembers = members.filter(row =>
+  String(row.name ?? '').toLowerCase().includes(query) ||
+  String(row.email ?? '').toLowerCase().includes(query)
+)
   if (company.role !== 'ADMIN') return <Empty>Company administrator access is required.</Empty>
   return <Page title="Employees" description="Invite an employee by verified email and manage their company access.">
     <Panel title="Invite employee"><ActionForm label="Create invitation" submit={async fields => {
@@ -312,7 +321,34 @@ export function Employees({ company }: { company: Membership }) {
         <Action run={async () => { const url = new URL('/join', window.location.origin); url.searchParams.set('code', code); await navigator.clipboard.writeText(url.toString()) }}><Clipboard size={15} /> Copy invitation link</Action><code>{code}</code></div>}
     </Panel>
     <Panel title="Company members"><ErrorBox error={list.error} />
-      <Records rows={list.data || []} columns={[[ 'email','Email'],['role','Role'],['active','Access']]} actions={row =>
+    <form
+        className="filters"
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+        onSubmit={event => {
+          event.preventDefault()
+          setAppliedSearch(search)
+        }}
+      >
+        <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+          Search employees
+          <input
+            type="search"
+            placeholder="Search by name or email..."
+            value={search}
+            onChange={event => {
+              setSearch(event.target.value)
+              if (!event.target.value.trim()) setAppliedSearch('')
+            }}
+          />
+        </label>
+        <button type="submit" className="button primary">
+          Search
+        </button>
+      </form>
+      <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+        Showing {filteredMembers.length} of {members.length} employees
+      </p>
+      <Records rows={filteredMembers} columns={[[ 'email','Email'],['role','Role'],['active','Access']]} actions={row =>
         <Action destructive={row.active === true} run={async () => { await api('/employees/' + row.uid, company.id, 'PATCH', { active: !row.active }); list.refresh() }}>{row.active ? 'Suspend' : 'Restore'}</Action>} />
     </Panel>
   </Page>
