@@ -128,13 +128,61 @@ export function Maintenance({ company, profile, section }: { company: Membership
 
 export function Notifications({ company }: { company: Membership }) {
   const data = useData<RecordRow[]>('/notifications', company.id, 10000)
+  const [severity, setSeverity] = useState('ALL')
+  const [status, setStatus] = useState('ALL')
+
+  const notifications = data.data || []
+
+  const filteredNotifications = notifications.filter(row => {
+    const rowStatus = row.resolved
+      ? 'RESOLVED'
+      : row.acknowledged
+        ? 'ACKNOWLEDGED'
+        : 'NEW'
+
+    return (
+      (severity === 'ALL' || row.severity === severity) &&
+      (status === 'ALL' || rowStatus === status)
+    )
+  })
+
   return <Page title="Notifications" description="Review, acknowledge, and resolve monitoring and maintenance alerts.">
     <Panel title="Alert inbox"><ErrorBox error={data.error} />
-      {data.data?.length ? <div className="prediction-list">{data.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
+      <div className="filters"
+        style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+
+        <label className="field">
+          Severity
+          <select value={severity}
+            onChange={event => setSeverity(event.target.value)}>
+            <option value="ALL">All severities</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="WARNING">Warning</option>
+          </select>
+        </label>
+
+        <label className="field">
+          Status
+          <select value={status}
+            onChange={event => setStatus(event.target.value)}>
+            <option value="ALL">All statuses</option>
+            <option value="NEW">New</option>
+            <option value="ACKNOWLEDGED">Acknowledged</option>
+            <option value="RESOLVED">Resolved</option>
+          </select>
+        </label>
+
+      </div>
+
+      <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+        Showing {filteredNotifications.length} of {notifications.length} notifications
+      </p>
+
+      {filteredNotifications.length ? <div className="prediction-list">{filteredNotifications.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
         <div className="prediction-body"><pre>{JSON.stringify(row.evidence, null, 2)}</pre>
           {company.role !== 'VIEWER' && !row.resolved && <div className="inline-actions">
             {!row.acknowledged && <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', {}); data.refresh() }}>Acknowledge</Action>}
-            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>No monitoring alerts.</Empty>}
+            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>{notifications.length ? 'No matching notifications.' : 'No monitoring alerts.'}</Empty>}
     </Panel>
   </Page>
 }
