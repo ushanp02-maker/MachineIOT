@@ -143,7 +143,7 @@ const types = ['Electric motor', 'Water pump', 'Industrial fan', 'Compressor', '
 export function Machines({ company }: { company: Membership }) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
-  const [sort, setSort] = useState('name')
+  const sort = 'name'
   const [page, setPage] = useState(0)
   const data = useData<Machine[]>('/machines?' + new URLSearchParams({ search, type, sort, page: String(page) }), company.id, 10000)
   const predictions = useData<Prediction[]>('/predictions', company.id, 15000)
@@ -151,7 +151,7 @@ export function Machines({ company }: { company: Membership }) {
     action={company.role === 'ADMIN' && <Link className="button primary" to="/machines/new"><Plus size={17} /> Add machine</Link>}>
     <Panel title="Machine registry"><div className="filters"><label className="search"><Search size={17} /><input aria-label="Search machines" value={search} placeholder="Search by machine name" onChange={event => { setSearch(event.target.value); setPage(0) }} /></label>
       <select aria-label="Machine type" value={type} onChange={event => { setType(event.target.value); setPage(0) }}><option value="">All machine types</option>{types.map(t => <option key={t}>{t}</option>)}</select>
-      <select aria-label="Sort machines" value={sort} onChange={event => { setSort(event.target.value); setPage(0) }}><option value="name">Sort by name</option><option value="recent">Newest first</option></select></div>
+      </div>
       <ErrorBox error={data.error} />
       {data.data?.length ? <div className="table-scroll"><table><thead><tr><th>Machine</th><th>Type</th><th>Location</th><th>Condition</th><th>Last communication</th></tr></thead><tbody>{data.data.map(m => <tr key={m.id}>
         <td><Link className="row-link" to={'/machines/' + m.id}>{m.name}</Link>{m.synthetic && <small>Synthetic</small>}</td><td>{m.type}</td><td>{String(m.details.location || '—')}</td>
