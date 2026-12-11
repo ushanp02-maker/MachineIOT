@@ -94,6 +94,16 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const [selected, setSelected] = useState<RecordRow>()
   const admin = company.role === 'ADMIN'
   const items = tasks.data || []
+  const [recordSearch, setRecordSearch] = useState('')
+  const [appliedRecordSearch, setAppliedRecordSearch] = useState('')
+
+  const recordQuery = appliedRecordSearch.trim().toLowerCase()
+
+  const filteredRecords = items.filter(row =>
+    [row.machine_name, row.title, row.kind, row.notes].some(value =>
+      String(value ?? '').toLowerCase().includes(recordQuery)
+    )
+  )
   const proposed = predictions.data?.filter(p => p.result.actions.length).filter((p, i, list) => list.findIndex(other => other.machine_id === p.machine_id) === i) || []
   const picked = proposed.find(p => p.id === suggestion)
   return <Page title={section === 'calendar' ? 'Maintenance calendar' : section === 'records' ? 'Maintenance records' : 'Maintenance tasks'}
@@ -114,9 +124,43 @@ export function Maintenance({ company, profile, section }: { company: Membership
       {items.some(row => row.due_date) ? [...new Set(items.filter(row => row.due_date).map(row => String(row.due_date)))].sort().map(day =>
         <div className="calendar-day" key={day}><h3>{day}</h3><Records rows={items.filter(row => row.due_date === day)} columns={[[ 'title','Task'],['machine_name','Machine'],['status','Status'],['technician','Technician']]} /></div>) : <Empty>No scheduled work.</Empty>}
     </Panel> : <Panel title={section === 'records' ? 'Completed work and inspection notes' : 'Task list'}>
-      <Records rows={items} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
+      {section === 'records' && <>
+        <form
+          className="filters"
+          style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+          onSubmit={event => {
+            event.preventDefault()
+            setAppliedRecordSearch(recordSearch)
+          }}
+        >
+          <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+            Search maintenance records
+            <input
+              type="search"
+              placeholder="Search machine, task, work type or notes..."
+              value={recordSearch}
+              onChange={event => {
+                setRecordSearch(event.target.value)
+                if (!event.target.value.trim()) setAppliedRecordSearch('')
+              }}
+            />
+          </label>
+
+          <button type="submit" className="button primary">
+            Search
+          </button>
+        </form>
+
+        <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+          Showing {filteredRecords.length} of {items.length} records
+        </p>
+      </>}
+
+      {section === 'records' && filteredRecords.length === 0
+        ? <Empty>{items.length ? 'No matching maintenance records.' : 'No maintenance records.'}</Empty>
+        : <Records rows={section === 'records' ? filteredRecords : items} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
         [[ 'title','Task'],['machine_name','Machine'],['priority','Priority'],['due_date','Due date'],['status','Status'],['technician','Technician']]}
-        actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />
+        actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />}
     </Panel>}
     {selected && <Panel title={'Update ' + selected.title}><ActionForm key={String(selected.id)} label="Save task update" submit={async fields => {
       const payload = fields.notes ? fields : { status: fields.status }
