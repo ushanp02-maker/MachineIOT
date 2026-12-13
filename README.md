@@ -73,7 +73,7 @@ For an emulator platform administrator, first create a verified Firebase identit
 
 ## Provision a physical ESP32
 
-Flash the shared monitoring firmware once. On first boot, use the board's password-protected setup hotspot and open `http://192.168.4.1` to set Wi-Fi, backend, sensors and pairing information. Reopen setup with the GPIO 13 button to change settings without reflashing. Device-specific `local_config.h` files are no longer used. Follow the [wireless commissioning guide](docs/hardware.md) for Arduino dependencies, Windows networking, credential recovery and physical checks.
+Flash the monitoring firmware once, then configure the board through **IoT devices → Manage → Configure ESP32 via USB** in desktop Chrome or Edge. The laptop can remain on its current Wi-Fi or phone hotspot, and the USB cable can stay connected for power while telemetry travels over Wi-Fi. The ESP32's temporary hotspot remains a fallback. See the [USB commissioning guide](docs/hardware.md#configure-through-usb-recommended).
 
 ## Independent machine simulator
 
