@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { UsbProvisioning } from './UsbProvisioning'
 import { useSearchParams } from 'react-router-dom'
 import { Clipboard, Download } from 'lucide-react'
 import { api, emulator } from './api'
@@ -10,6 +11,7 @@ export function Devices({ company }: { company: Membership }) {
   const data = useData<RecordRow[]>('/devices', company.id, 8000)
   const assets = useData<Machine[]>('/machines', company.id)
   const [selected, setSelected] = useState('')
+  const [usbDevice, setUsbDevice] = useState('')
   const [pairing, setPairing] = useState<{ id: string; code: string }>()
   const history = useData<RecordRow[]>(selected ? '/devices/' + selected + '/history' : '', company.id)
   const connections = useData<RecordRow[]>(selected ? '/devices/' + selected + '/connections' : '', company.id, 8000)
@@ -36,7 +38,7 @@ export function Devices({ company }: { company: Membership }) {
           await api('/devices/' + selected, company.id, 'PATCH', { machineId: fields.machineId || null })
           data.refresh(); history.refresh()
         }}><Field label="Assigned machine" name="machineId" initial={device.machine_id} options={[['','Unassigned'],...(assets.data || []).map(m => [m.id,m.name] as [string,string])]} /></ActionForm>
-        <div className="inline-actions inset"><Action run={async () => { setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST')) }}>Issue pairing code</Action>
+        <div className="inline-actions inset">{device.synthetic !== true && device.active === true && <button type="button" className="button secondary" onClick={() => setUsbDevice(usbDevice === selected ? '' : selected)}>{usbDevice === selected ? 'Close USB setup' : 'Configure ESP32 via USB'}</button>}<Action run={async () => { setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST')) }}>Issue pairing code</Action>
           <Action destructive={device.active === true} run={async () => { await api('/devices/' + selected, company.id, 'PATCH', { active: !device.active }); data.refresh() }}>{device.active ? 'Disable device' : 'Activate device'}</Action>
           <Action destructive run={async () => { await api('/devices/' + selected, company.id, 'PATCH', { revoke: true }); data.refresh() }}>Revoke credential</Action></div>
       </>}
@@ -46,6 +48,12 @@ export function Devices({ company }: { company: Membership }) {
       <ErrorBox error={connections.error || history.error} />
       <Records rows={connections.data || []} columns={[[ 'state','Connection'],['created_at','Recorded']]} />
     </Panel>}
+    {device && usbDevice === selected && company.role === 'ADMIN' && device.synthetic !== true && device.active === true &&
+      <UsbProvisioning key={selected} deviceId={selected} hardwareId={typeof device.hardware_id === 'string' ? device.hardware_id : undefined}
+        pairingCode={pairing?.id === selected ? pairing.code : undefined}
+        issueCode={async () => setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST'))}
+        consumeCode={() => setPairing(current => current?.id === selected ? undefined : current)}
+        saved={data.refresh} />}
   </Page>
 }
 
