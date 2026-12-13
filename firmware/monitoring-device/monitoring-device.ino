@@ -288,6 +288,7 @@ void collectTemperature(JsonDocument &payload, bool converting, uint32_t started
 }
 
 void setup() {
+  Serial.setRxBufferSize(8192);
   Serial.begin(115200);
   pinMode(13, INPUT_PULLUP);
   WiFi.persistent(false);

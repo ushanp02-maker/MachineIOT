@@ -16,7 +16,7 @@ class Provisioning {
   Provisioning();
   bool start();
   void poll();
-  bool running() const { return open; }
+  bool running() const { return open || usbActive; }
   void button();
   void setSaved(bool value) { saved = value; }
 
@@ -46,6 +46,19 @@ class Provisioning {
   bool tryingWifi = false;
   bool scanRequested = false;
 
+  bool usbActive = false;
+  bool serialOverflow = false;
+  bool wifiFailed = false;
+  uint32_t usbSeen = 0;
+  uint32_t serialByteAt = 0;
+  uint32_t lastRequest = 0;
+  String serialFrame;
+  String usbToken;
+  String lastReply;
+  void pollUsb();
+  void usbFrame();
+  void endUsb();
+  void networks(JsonDocument &reply);
   void stop();
   void serve(WiFiClient &client);
   void status(JsonDocument &reply);

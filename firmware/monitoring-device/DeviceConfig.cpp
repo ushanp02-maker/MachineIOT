@@ -45,10 +45,14 @@ bool originValid(const DeviceConfig &config) {
   for (unsigned i = 0; i < authority.length(); ++i) {
     if (!isAlphaNumeric(authority[i]) && authority[i] != '-' && authority[i] != '.') return false;
   }
+  String hostname = authority;
+  hostname.toLowerCase();
+  IPAddress ip;
+  const bool isAddress = ip.fromString(authority.c_str());
+  if (hostname == "localhost" || hostname.endsWith(".localhost") || (isAddress && ip[0] == 127)) return false;
   if (https) return config.rootCa.startsWith("-----BEGIN CERTIFICATE-----") &&
       config.rootCa.endsWith("-----END CERTIFICATE-----");
-  IPAddress ip;
-  return ip.fromString(authority.c_str()) && ip.toString() == authority &&
+  return isAddress && ip.toString() == authority &&
       (ip[0] == 10 || (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] == 192 && ip[1] == 168));
 }
 
