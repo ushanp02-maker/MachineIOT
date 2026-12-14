@@ -475,14 +475,18 @@ export function Employees({ company }: { company: Membership }) {
   const [code, setCode] = useState('')
   const [search, setSearch] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
+  const [roleFilter, setRoleFilter] = useState('ALL')
   const list = useData<RecordRow[]>(company.role === 'ADMIN' ? '/employees' : '', company.id)
   const members = list.data || []
   const query = appliedSearch.trim().toLowerCase()
 
   const filteredMembers = members.filter(row =>
-  String(row.name ?? '').toLowerCase().includes(query) ||
-  String(row.email ?? '').toLowerCase().includes(query)
-)
+    (roleFilter === 'ALL' || row.role === roleFilter) &&
+    (
+      String(row.name ?? '').toLowerCase().includes(query) ||
+      String(row.email ?? '').toLowerCase().includes(query)
+    )
+  )
   if (company.role !== 'ADMIN') return <Empty>Company administrator access is required.</Empty>
   return <Page title="Employees" description="Invite an employee by verified email and manage their company access.">
     <Panel title="Invite employee"><ActionForm label="Create invitation" submit={async fields => {
@@ -513,6 +517,19 @@ export function Employees({ company }: { company: Membership }) {
             }}
           />
         </label>
+        <label className="field">
+          Filter by role
+          <select
+            value={roleFilter}
+            onChange={event => setRoleFilter(event.target.value)}
+          >
+            <option value="ALL">All roles</option>
+            <option value="ADMIN">Administrator</option>
+            <option value="TECHNICIAN">Maintenance technician</option>
+            <option value="VIEWER">Viewer</option>
+          </select>
+        </label>
+
         <button type="submit" className="button primary">
           Search
         </button>
