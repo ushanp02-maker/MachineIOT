@@ -124,6 +124,34 @@ export function Maintenance({ company, profile, section }: { company: Membership
   return <Page title={section === 'calendar' ? 'Maintenance calendar' : section === 'records' ? 'Maintenance records' : 'Maintenance tasks'}
     description={section === 'calendar' ? 'Upcoming and completed work grouped by scheduled date.' : 'Track inspections, repairs, and servicing for company assets.'}>
     <ErrorBox error={tasks.error} />
+    {section === 'tasks' && !tasks.error && tasks.data && <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
+      gap: 12,
+      marginBottom: 16
+    }}>
+      {[
+        { label: 'Total tasks', count: items.length, color: '#2563eb' },
+        { label: 'Open tasks', count: items.filter(row => row.status === 'OPEN').length, color: '#dc2626' },
+        { label: 'In progress', count: items.filter(row => row.status === 'IN_PROGRESS').length, color: '#d97706' },
+        { label: 'Completed', count: items.filter(row => row.status === 'COMPLETED').length, color: '#16a34a' }
+      ].map(item => (
+        <div key={item.label} style={{
+          background: '#ffffff',
+          border: '1px solid #dce5f0',
+          borderRadius: 10,
+          padding: 16
+        }}>
+          <div style={{ fontSize: 13, color: '#64748b' }}>
+            {item.label}
+          </div>
+          <strong style={{ fontSize: 28, color: item.color }}>
+            {item.count}
+          </strong>
+        </div>
+      ))}
+    </div>}
+
     {section === 'tasks' && admin && <Panel title="Create maintenance task">
       {proposed.length > 0 && <div className="filters"><label className="field">Suggested from prediction<select value={suggestion} onChange={event => setSuggestion(event.target.value)}>
         <option value="">Create manually</option>{proposed.map(p => <option key={p.id} value={p.id}>{p.name} · {p.result.actions[0]}</option>)}</select></label></div>}
