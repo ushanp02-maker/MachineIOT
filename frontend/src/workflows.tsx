@@ -174,6 +174,10 @@ export function Notifications({ company }: { company: Membership }) {
   const data = useData<RecordRow[]>('/notifications', company.id, 10000)
   const [severity, setSeverity] = useState('ALL')
   const [status, setStatus] = useState('ALL')
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+
+  const searchQuery = appliedSearch.trim().toLowerCase()
 
   const notifications = data.data || []
 
@@ -186,12 +190,38 @@ export function Notifications({ company }: { company: Membership }) {
 
     return (
       (severity === 'ALL' || row.severity === severity) &&
-      (status === 'ALL' || rowStatus === status)
+      (status === 'ALL' || rowStatus === status) &&
+      String(row.kind ?? '').toLowerCase().includes(searchQuery)
     )
   })
 
   return <Page title="Notifications" description="Review, acknowledge, and resolve monitoring and maintenance alerts.">
     <Panel title="Alert inbox"><ErrorBox error={data.error} />
+      <form
+        className="filters"
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+        onSubmit={event => {
+          event.preventDefault()
+          setAppliedSearch(search)
+        }}
+      >
+        <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+          Search notifications
+          <input
+            type="search"
+            placeholder="Search by notification name..."
+            value={search}
+            onChange={event => {
+              setSearch(event.target.value)
+              if (!event.target.value.trim()) setAppliedSearch('')
+            }}
+          />
+        </label>
+
+        <button type="submit" className="button primary">
+          Search
+        </button>
+      </form>
       <div className="filters"
         style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
 
