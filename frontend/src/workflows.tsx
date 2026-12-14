@@ -199,17 +199,17 @@ export function Notifications({ company }: { company: Membership }) {
     <Panel title="Alert inbox"><ErrorBox error={data.error} />
       <form
         className="filters"
-        style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap', background: '#f7faff', padding: 16, margin: '0 17px 16px', borderRadius: 10, border: '1px solid #dce5f0' }}
         onSubmit={event => {
           event.preventDefault()
           setAppliedSearch(search)
         }}
       >
-        <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+        <label className="field" style={{ flex: '1 1 260px', minWidth: 0, maxWidth: '100%' }}>
           Search notifications
           <input
             type="search"
-            placeholder="Search by notification name..."
+            placeholder="Search by notification name..." style={{ width: "100%", minHeight: 38 }}
             value={search}
             onChange={event => {
               setSearch(event.target.value)
