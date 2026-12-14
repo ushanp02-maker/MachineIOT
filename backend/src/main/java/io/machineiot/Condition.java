@@ -191,6 +191,17 @@ class Condition {
             """, company, machine, machine));
     }
 
+    @GetMapping("/machines/{machine}/fault-events")
+    Object faultHistory(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                        @PathVariable String machine) {
+        data.member(token, company);
+        data.machine(company, machine);
+        return sql.queryForList("""
+            SELECT id,condition_name,created_at FROM fault_events
+            WHERE company_id=? AND machine_id=? ORDER BY created_at DESC,id LIMIT 100
+            """, company, machine);
+    }
+
     @PostMapping("/machines/{machine}/analyze")
     Object manual(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                   @PathVariable String machine) {

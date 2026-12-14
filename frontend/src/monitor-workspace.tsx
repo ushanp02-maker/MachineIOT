@@ -87,7 +87,9 @@ export function Dashboard({ company }: { company: Membership }) {
   const source = machine?.synthetic ? 'synthetic' : 'device'
   const prediction = predictions.data?.find(item => item.result.dataSource === source)
   const readings = merge(trend.history.data, latest?.machineId === machine?.id ? latest : undefined)
-  const sample = [...readings].reverse().find(item => item.deviceId === machine?.device_id)
+  const assigned = machine?.assigned_at
+  const mounted = assigned ? new Date(/Z$|[+-]\d\d:\d\d$/.test(assigned) ? assigned : assigned + 'Z').getTime() : 0
+  const sample = [...readings].reverse().find(item => item.deviceId === machine?.device_id && Date.parse(item.measuredAt) >= mounted)
   const machineState = machine ? machineStatus(machine, sample, prediction) : 'Insufficient data'
   const baselineState = baseline.data?.state || 'Not calibrated'
   const offline = ['Offline', 'Stale data', 'Awaiting connection', 'Unassigned', 'Disabled'].includes(machineState)
@@ -123,6 +125,13 @@ export function Dashboard({ company }: { company: Membership }) {
             return profile && <li key={metric.field}>{metric.title}: median {profile.median.toFixed(2)} {metric.unit} ({profile.count} samples)</li>
           })}</ul>}
           {showScore && prediction?.result.healthScore != null && <p><strong>Health {prediction.result.healthScore}/100</strong> · {prediction.result.scoreExplanation || 'Experimental estimate from recorded deviations.'}</p>}
+          {showScore && prediction && <ul>{metrics.map(metric => {
+            const evidence = prediction.result.evidence[metric.field] as { deviation?: number; slope?: number; scorePenalty?: number } | undefined
+            return evidence?.deviation != null && <li key={metric.field}>
+              {metric.title}: {evidence.deviation} baseline deviations{evidence.slope != null ? ', increasing' : ''}
+              {evidence.scorePenalty ? ` · −${evidence.scorePenalty} health points` : ''}
+            </li>
+          })}</ul>}
           <RiskSummary risk={showScore ? prediction?.result.faultRisk : undefined} />
           {showScore && prediction?.result.actions.map(action => <p key={action}>{action}</p>)}
           {company.role !== 'VIEWER' && <Action run={async () => {
@@ -144,14 +153,15 @@ export function History({ company }: { company: Membership }) {
   const trend = useTrend(company.id, machine?.id || '', 3)
   const predictions = useData<Prediction[]>(machine ? '/predictions?machine=' + machine.id : '', company.id)
   const records = useData<RecordRow[]>(machine ? '/records?machine=' + machine.id : '', company.id)
+  const faults = useData<RecordRow[]>(machine ? '/machines/' + machine.id + '/fault-events' : '', company.id)
   const readings = trend.history.data || []
   const columns = [[ 'title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] as [string, string][]
   return <>
     <div className="chart-toolbar history-controls">
       <MachinePicker selected={picker} />
-      <button className="button secondary" disabled={!machine} onClick={() => download('machine-history.json', { machine: machine?.name, readings, predictions: predictions.data, maintenance: records.data })}>Export selected history</button>
+      <button className="button secondary" disabled={!machine} onClick={() => download('machine-history.json', { machine: machine?.name, readings, predictions: predictions.data, faults: faults.data, maintenance: records.data })}>Export selected history</button>
     </div>
-    <ErrorBox error={picker.error || trend.history.error || predictions.error || records.error} />
+    <ErrorBox error={picker.error || trend.history.error || predictions.error || records.error || faults.error} />
     {machine && <>
       <Trend {...trend} readings={readings} />
       <Panel title="Historical readings" subtitle="Latest displayed measurement in each time bucket">
@@ -163,6 +173,7 @@ export function History({ company }: { company: Membership }) {
           source: reading.synthetic ? 'Synthetic' : 'Physical',
         }))} columns={[[ 'time_at','Measured'],['temperature','Temperature (°C)'],['vibration','Vibration (m/s² RMS)'],['acoustic','Acoustic (relative RMS)'],['source','Source']]} />
       </Panel>
+      <Panel title="Detected fault events"><Records rows={faults.data || []} columns={[[ 'condition_name','Condition'],['created_at','Detected']]} /></Panel>
       <PredictionList predictions={predictions.data || []} />
       <Panel title="Completed maintenance"><Records rows={records.data || []} columns={columns} /></Panel>
     </>}
