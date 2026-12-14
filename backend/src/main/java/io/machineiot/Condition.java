@@ -218,11 +218,6 @@ class Condition {
         var current = readings.get(readings.size() - 1);
         var newest = java.time.Instant.parse(current.get("measuredAt").toString());
         if (newest.isBefore(java.time.Instant.now().minusSeconds(staleSeconds))) return Map.of("condition", "Offline");
-        for (String group : List.of("temperature", "vibration", "sound")) {
-            if (!current.containsKey(group) && (!group.equals("sound") || readings.stream().anyMatch(row -> row.containsKey(group)))) {
-                alert(company, machine, "Sensor unavailable: " + group, "WARNING", Map.of("sensor", group));
-            }
-        }
         Map<String,Object> body = new HashMap<>();
         body.put("readings", readings);
         var details = data.parse(config.get("details"));
@@ -243,15 +238,14 @@ class Condition {
         if (result.get("evidence") instanceof Map<?,?> evidence) {
             for (String metric : List.of("temperatureC", "vibrationRms", "soundRms")) {
                 if (!(evidence.get(metric) instanceof Map<?,?> detail)) continue;
-                if (detail.get("forecast") instanceof Map<?,?> forecast) {
-                    if ("Threshold already exceeded".equals(forecast.get("status"))) {
-                        alert(company, machine, "Threshold exceeded: " + metric, "CRITICAL", detail);
-                    }
-                    if ("Potential threshold crossing".equals(forecast.get("status"))) {
-                        alert(company, machine, "Predicted threshold: " + metric, "WARNING", detail);
-                    }
+                if (Boolean.TRUE.equals(detail.get("thresholdExceeded"))) {
+                    alert(company, machine, "Threshold exceeded: " + metric,
+                            Boolean.TRUE.equals(detail.get("persistent")) ? "CRITICAL" : "WARNING", detail);
                 }
             }
+        }
+        if (result.get("faultRisk") instanceof Map<?,?> risk && risk.get("window") != null) {
+            alert(company, machine, "Experimental deterioration window", "WARNING", risk);
         }
         return result;
     }
