@@ -96,6 +96,17 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const items = tasks.data || []
   const [recordSearch, setRecordSearch] = useState('')
   const [appliedRecordSearch, setAppliedRecordSearch] = useState('')
+  const [taskSearch, setTaskSearch] = useState('')
+  const [appliedTaskSearch, setAppliedTaskSearch] = useState('')
+
+  const taskQuery = appliedTaskSearch.trim().toLowerCase()
+
+  const filteredTasks = items.filter(row =>
+    [row.title, row.machine_name].some(value =>
+      String(value ?? '').toLowerCase().includes(taskQuery)
+    )
+  )
+
 
   const recordQuery = appliedRecordSearch.trim().toLowerCase()
 
@@ -124,6 +135,38 @@ export function Maintenance({ company, profile, section }: { company: Membership
       {items.some(row => row.due_date) ? [...new Set(items.filter(row => row.due_date).map(row => String(row.due_date)))].sort().map(day =>
         <div className="calendar-day" key={day}><h3>{day}</h3><Records rows={items.filter(row => row.due_date === day)} columns={[[ 'title','Task'],['machine_name','Machine'],['status','Status'],['technician','Technician']]} /></div>) : <Empty>No scheduled work.</Empty>}
     </Panel> : <Panel title={section === 'records' ? 'Completed work and inspection notes' : 'Task list'}>
+      {section === 'tasks' && <>
+        <form
+          className="filters"
+          style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+          onSubmit={event => {
+            event.preventDefault()
+            setAppliedTaskSearch(taskSearch)
+          }}
+        >
+          <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+            Search maintenance tasks
+            <input
+              type="search"
+              placeholder="Search by task or machine name..."
+              value={taskSearch}
+              onChange={event => {
+                setTaskSearch(event.target.value)
+                if (!event.target.value.trim()) setAppliedTaskSearch('')
+              }}
+            />
+          </label>
+
+          <button type="submit" className="button primary">
+            Search
+          </button>
+        </form>
+
+        <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+          Showing {filteredTasks.length} of {items.length} tasks
+        </p>
+      </>}
+
       {section === 'records' && <>
         <form
           className="filters"
@@ -158,7 +201,9 @@ export function Maintenance({ company, profile, section }: { company: Membership
 
       {section === 'records' && filteredRecords.length === 0
         ? <Empty>{items.length ? 'No matching maintenance records.' : 'No maintenance records.'}</Empty>
-        : <Records rows={section === 'records' ? filteredRecords : items} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
+        : section === 'tasks' && filteredTasks.length === 0
+        ? <Empty>{items.length ? 'No matching maintenance tasks.' : 'No maintenance tasks.'}</Empty>
+        : <Records rows={section === 'records' ? filteredRecords : filteredTasks} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
         [[ 'title','Task'],['machine_name','Machine'],['priority','Priority'],['due_date','Due date'],['status','Status'],['technician','Technician']]}
         actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />}
     </Panel>}
