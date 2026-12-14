@@ -1,6 +1,7 @@
 """Experimental condition monitoring using measured features only."""
 from datetime import datetime
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -8,13 +9,14 @@ from scipy import stats
 from sklearn.ensemble import IsolationForest
 
 MODEL_VERSION = "statistical-1.1"
-REQUIRED_METRICS = {"temperatureC", "vibrationRms"}
 METRICS = {
     "temperatureC": ("temperature", "Suspected overheating", "Inspect cooling and ventilation."),
     "vibrationRms": ("vibration", "Excessive vibration", "Inspect mounting, alignment and bearings."),
     "soundRms": ("sound", "Abnormal acoustic behaviour", "Investigate unusual acoustic patterns and lubrication."),
 }
-MIN_SAMPLES = 12
+MIN_SAMPLES = max(6, int(os.getenv("BASELINE_MIN_SAMPLES", "12")))
+MIN_BASELINE_SECONDS = max(0, int(os.getenv("BASELINE_MIN_SECONDS", "55")))
+BASELINE_VERSION = "robust-1"
 HORIZON_MINUTES = 24 * 60
 
 
@@ -47,18 +49,28 @@ def calibrate(readings):
     profiles = {}
     floors = {"temperatureC": 0.25, "vibrationRms": 0.015, "soundRms": 0.005}
     for metric, floor in floors.items():
-        values = np.array([value for _, value in series(readings, metric)])
-        if len(values) < MIN_SAMPLES:
+        observed = series(readings, metric)
+        if len(observed) < MIN_SAMPLES or observed[-1][0] - observed[0][0] < MIN_BASELINE_SECONDS:
             continue
+        values = np.array([value for _, value in observed])
         mean, std = np.mean(values), np.std(values, ddof=1)
+        median = float(np.median(values))
+        mad = float(np.median(abs(values - median))) * 1.4826
+        scale = max(mad, floor)
+        edge = max(3, len(values) // 4)
+        shift = abs(np.median(values[-edge:]) - np.median(values[:edge]))
+        early = values[:edge]
+        early_scale = max(floor, 1.4826 * np.median(abs(early - np.median(early))))
+        if shift > 4 * early_scale or np.mean(abs(values - median) > 6 * scale) > .08:
+            raise ValueError("Calibration contains drift or outliers. Collect a stable normal operating window.")
         profiles[metric] = {
-            "count": len(values), "mean": float(mean), "std": float(std),
-            "scale": float(max(std, floor)), "median": float(np.median(values)),
+            "count": len(values), "mean": float(mean), "std": float(std), "robustScale": scale,
+            "scale": scale, "median": median, "lower": median - 3 * scale,
             "p05": float(np.percentile(values, 5)), "p95": float(np.percentile(values, 95)),
-            "upper": float(mean + 4 * max(std, floor)),
+            "upper": median + 3 * scale,
         }
-    if not REQUIRED_METRICS.issubset(profiles):
-        raise ValueError("Collect at least 12 healthy temperature and vibration samples")
+    if not profiles:
+        raise ValueError(f"Collect at least {MIN_SAMPLES} normal samples over {MIN_BASELINE_SECONDS} seconds for a sensor")
     features = []
     axes = list(profiles)
     for row in readings:
@@ -72,7 +84,9 @@ def calibrate(readings):
         if values:
             frequencies[group] = float(np.median(values))
     return {"profiles": profiles, "axes": axes, "samples": features[-500:], "medianFrequencyHz": frequencies,
-            "dataSource": next(iter(batch_sources))}
+            "dataSource": next(iter(batch_sources)), "baselineVersion": BASELINE_VERSION,
+            "learningStart": min(row["measuredAt"] for row in readings),
+            "learningEnd": max(row["measuredAt"] for row in readings)}
 
 
 def forecast(samples, upper, current):
@@ -113,19 +127,22 @@ def analyze(readings, baseline, thresholds):
         return result
     current = readings[-1]
     profiles = baseline["profiles"] if baseline else {}
-    required = REQUIRED_METRICS | profiles.keys()
-    if any(measured(current, metric) is None for metric in required):
+    required = profiles.keys()
+    if required and all(measured(current, metric) is None for metric in required):
         if not baseline:
             return result
         return {**result, "evidence": {metric: {"available": measured(current, metric) is not None}
                                       for metric in sorted(required)}}
-    if not REQUIRED_METRICS.issubset(profiles) or baseline.get("dataSource", result["dataSource"]) != result["dataSource"]:
+    if not profiles or baseline.get("dataSource", result["dataSource"]) != result["dataSource"]:
         return {**result, "condition": "Uncalibrated"}
     points = {}
     penalties = []
     for metric, profile in profiles.items():
         _, label, action = METRICS[metric]
         value = measured(current, metric)
+        if value is None:
+            result["evidence"][metric] = {"available": False}
+            continue
         upper = thresholds.get(metric, profile["upper"])
         samples = series(readings, metric)
         z = (value - profile["mean"]) / profile["scale"]
