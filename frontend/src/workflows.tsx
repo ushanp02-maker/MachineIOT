@@ -119,6 +119,45 @@ export function Maintenance({ company, profile, section }: { company: Membership
       String(value ?? '').toLowerCase().includes(recordQuery)
     )
   )
+  const exportRecordsCsv = () => {
+    const columns = [
+      ['machine_name', 'Machine'],
+      ['title', 'Task'],
+      ['kind', 'Work type'],
+      ['notes', 'Notes'],
+      ['created_at', 'Recorded']
+    ]
+
+    const escapeCsv = (value: unknown) => {
+      let text = String(value ?? '')
+      if (/^\s*[=+\-@]|^[\t\r\n]/.test(text)) {
+        text = "'" + text
+      }
+      return '"' + text.replace(/"/g, '""') + '"'
+    }
+
+    const csv = [
+      columns.map(([, label]) => escapeCsv(label)).join(','),
+      ...filteredRecords.map(row =>
+        columns.map(([key]) => escapeCsv(row[key])).join(',')
+      )
+    ].join('\r\n')
+
+    const blob = new Blob(['\uFEFF', csv], {
+      type: 'text/csv;charset=utf-8;'
+    })
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'maintenance-records-' +
+      new Date().toISOString().slice(0, 10) + '.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const proposed = predictions.data?.filter(p => p.result.actions.length).filter((p, i, list) => list.findIndex(other => other.machine_id === p.machine_id) === i) || []
   const picked = proposed.find(p => p.id === suggestion)
   return <Page title={section === 'calendar' ? 'Maintenance calendar' : section === 'records' ? 'Maintenance records' : 'Maintenance tasks'}
@@ -272,6 +311,14 @@ export function Maintenance({ company, profile, section }: { company: Membership
             }}
           >
             Reset filters
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!filteredRecords.length || Boolean(tasks.error)}
+            onClick={exportRecordsCsv}
+          >
+            Export CSV
           </button>
         </form>
 
