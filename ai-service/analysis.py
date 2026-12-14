@@ -4,11 +4,9 @@ import math
 import os
 
 import numpy as np
-import pandas as pd
-from scipy import stats
 from sklearn.ensemble import IsolationForest
 
-MODEL_VERSION = "statistical-1.1"
+from degradation import MODEL_VERSION, MIN_TREND_SECONDS, characterize, estimate
 METRICS = {
     "temperatureC": ("temperature", "Suspected overheating", "Inspect cooling and ventilation."),
     "vibrationRms": ("vibration", "Excessive vibration", "Inspect mounting, alignment and bearings."),
@@ -89,38 +87,11 @@ def calibrate(readings):
             "learningEnd": max(row["measuredAt"] for row in readings)}
 
 
-def forecast(samples, upper, current):
-    output = {"horizonMinutes": HORIZON_MINUTES, "threshold": upper}
-    if current >= upper:
-        return {**output, "status": "Threshold already exceeded", "minutes": 0}
-    if len(samples) < MIN_SAMPLES or samples[-1][0] - samples[0][0] < 45:
-        return {**output, "status": "Insufficient historical data"}
-    samples = samples[-120:]
-    x = (np.asarray([time for time, _ in samples]) - samples[-1][0]) / 60
-    raw = np.asarray([value for _, value in samples])
-    y = pd.Series(raw).rolling(3, min_periods=1).median().to_numpy()
-    fit = stats.linregress(x, y)
-    if fit.slope <= 0 or fit.pvalue > .01 or fit.rvalue ** 2 < .65:
-        return {**output, "status": "No supported upward trend"}
-    minutes = (upper - fit.intercept) / fit.slope
-    if minutes < 0:
-        return {**output, "status": "Estimate conflicts with latest reading"}
-    if minutes > HORIZON_MINUTES:
-        return {**output, "status": "No threshold crossing projected within horizon"}
-    half = stats.t.ppf(.975, len(x) - 2) * fit.stderr
-    bounds = None
-    if fit.slope > half:
-        gap = upper - fit.intercept
-        bounds = [round(gap / (fit.slope + half), 2), round(gap / (fit.slope - half), 2)]
-    return {**output, "status": "Potential threshold crossing", "minutes": round(minutes, 2),
-            "slopeIntervalMinutes": bounds, "trendPerMinute": round(fit.slope, 5),
-            "rSquared": round(fit.rvalue ** 2, 3)}
-
-
 def analyze(readings, baseline, thresholds):
     result = {"experimental": True, "modelVersion": MODEL_VERSION, "healthScore": None,
               "condition": "Insufficient data", "suspected": [], "evidence": {}, "actions": [],
-              "dataSource": "synthetic" if readings and readings[-1].get("synthetic") else "device"}
+              "dataSource": "synthetic" if readings and readings[-1].get("synthetic") else "device",
+              "faultRisk": {"experimental": True, "risk": "Insufficient data", "window": None, "contributors": []}}
     if len(sources(readings)) > 1:
         return {**result, "dataSource": "mixed"}
     if not readings:
@@ -134,7 +105,7 @@ def analyze(readings, baseline, thresholds):
         return {**result, "evidence": {metric: {"available": measured(current, metric) is not None}
                                       for metric in sorted(required)}}
     if not profiles or baseline.get("dataSource", result["dataSource"]) != result["dataSource"]:
-        return {**result, "condition": "Uncalibrated"}
+        return {**result, "condition": "Insufficient data"}
     points = {}
     penalties = []
     for metric, profile in profiles.items():
@@ -145,15 +116,16 @@ def analyze(readings, baseline, thresholds):
             continue
         upper = thresholds.get(metric, profile["upper"])
         samples = series(readings, metric)
-        z = (value - profile["mean"]) / profile["scale"]
+        signal = characterize(samples, profile)
+        z = signal["deviation"]
         persistent = sum(sample > upper for _, sample in samples[-5:]) >= 3
-        projection = forecast(samples, upper, value)
         points[metric] = value
-        penalties.append(min(45, max(0, z - 1) * 5 + (10 if persistent else 0)
-                             + (8 if projection["status"] == "Potential threshold crossing" else 0)))
-        result["evidence"][metric] = {"available": True, "value": value, "deviation": round(z, 2),
-                                      "persistent": persistent, "forecast": projection}
-        if value >= upper or z >= 3:
+        penalty = min(45, max(0, abs(z) - 1) * 5 + (10 if persistent else 0))
+        penalties.append(penalty)
+        result["evidence"][metric] = {**signal, "available": True, "value": value, "persistent": persistent,
+                                      "thresholdExceeded": value >= upper, "scorePenalty": round(penalty, 1),
+                                      "trendReady": len(samples) >= 12 and samples[-1][0] - samples[-120:][0][0] >= MIN_TREND_SECONDS}
+        if value >= upper or abs(z) >= 3:
             result["suspected"].append(label)
             result["actions"].append(action)
     axes = baseline.get("axes", [])
@@ -172,13 +144,13 @@ def analyze(readings, baseline, thresholds):
     score = max(0, round(100 - sum(penalties)))
     result["healthScore"] = score
     exceeded = [item for item in result["evidence"].values() if isinstance(item, dict)
-                and item.get("forecast", {}).get("minutes") == 0]
-    projected = any(isinstance(item, dict) and item.get("forecast", {}).get("status") == "Potential threshold crossing"
-                    for item in result["evidence"].values())
-    if projected and not result["actions"]:
-        result["actions"].append("Schedule an inspection and verify the rising sensor trend.")
+                and item.get("thresholdExceeded")]
+    result["faultRisk"] = estimate({key: item for key, item in result["evidence"].items() if isinstance(item, dict)})
+    elevated = result["faultRisk"]["risk"] == "Elevated"
+    if elevated and not result["actions"]:
+        result["actions"].append("Schedule an inspection and verify the rising sensor trends.")
     result["condition"] = ("Critical" if any(item["persistent"] for item in exceeded) or score < 40
-                           else "Warning" if exceeded or score < 70
-                           else "Inspection recommended" if projected or result["suspected"] or score < 90
-                           else "Healthy")
+                           else "Warning" if exceeded or elevated or result["suspected"] or score < 90
+                           else "Normal")
+    result["scoreExplanation"] = "100 minus available-sensor deviation penalties and a 10-point joint anomaly penalty when flagged."
     return result
