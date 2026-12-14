@@ -99,11 +99,13 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const [taskSearch, setTaskSearch] = useState('')
   const [appliedTaskSearch, setAppliedTaskSearch] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('ALL')
+  const [taskStatusFilter, setTaskStatusFilter] = useState('ALL')
 
   const taskQuery = appliedTaskSearch.trim().toLowerCase()
 
   const filteredTasks = items.filter(row =>
     (priorityFilter === 'ALL' || row.priority === priorityFilter) &&
+    (taskStatusFilter === 'ALL' || row.status === taskStatusFilter) &&
     [row.title, row.machine_name].some(value =>
       String(value ?? '').toLowerCase().includes(taskQuery)
     )
@@ -170,6 +172,19 @@ export function Maintenance({ company, profile, section }: { company: Membership
               <option value="NORMAL">Normal</option>
               <option value="HIGH">High</option>
               <option value="URGENT">Urgent</option>
+            </select>
+          </label>
+
+          <label className="field">
+            Filter by status
+            <select
+              value={taskStatusFilter}
+              onChange={event => setTaskStatusFilter(event.target.value)}
+            >
+              <option value="ALL">All statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="IN_PROGRESS">In progress</option>
+              <option value="COMPLETED">Completed</option>
             </select>
           </label>
 
