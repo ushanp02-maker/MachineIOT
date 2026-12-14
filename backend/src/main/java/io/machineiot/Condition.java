@@ -26,14 +26,20 @@ class Condition {
     private final RestClient ai;
     private final int staleSeconds;
     private final int cooldown;
+    private final int calibrationMinimum;
+    private final int calibrationDuration;
 
     Condition(Data data, @Value("${machineiot.ai}") String url, @Value("${machineiot.ai-key}") String key,
               @Value("${machineiot.stale-seconds}") int staleSeconds,
-              @Value("${machineiot.alert-cooldown}") int cooldown) {
+              @Value("${machineiot.alert-cooldown}") int cooldown,
+              @Value("${BASELINE_MIN_SAMPLES:12}") int calibrationMinimum,
+              @Value("${BASELINE_MIN_SECONDS:55}") int calibrationDuration) {
         this.data = data;
         this.sql = data.sql;
         this.staleSeconds = staleSeconds;
         this.cooldown = cooldown;
+        this.calibrationMinimum = Math.max(6, calibrationMinimum);
+        this.calibrationDuration = Math.max(0, calibrationDuration);
         var requestFactory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3)).build());
         requestFactory.setReadTimeout(Duration.ofSeconds(10));
@@ -46,9 +52,68 @@ class Condition {
                         @PathVariable String machine) {
         data.member(token, company);
         data.machine(company, machine);
-        return decoded("statistics", sql.queryForList("""
+        var sessions = decoded("statistics", sql.queryForList("""
             SELECT * FROM calibration_sessions WHERE company_id=? AND machine_id=? ORDER BY started_at DESC
             """, company, machine));
+        for (var session : sessions) {
+            if (!"COLLECTING".equals(session.get("status"))) continue;
+            var samples = calibrationReadings(company, session.get("id").toString());
+            Map<String, Object> progress = new LinkedHashMap<>();
+            for (var metric : Map.of("temperature", "temperatureC", "vibration", "vibrationRms", "sound", "soundRms").entrySet()) {
+                var times = samples.stream().filter(sample -> sample.get(metric.getKey()) instanceof Map<?,?> group
+                        && group.get(metric.getValue()) instanceof Number)
+                        .map(sample -> java.time.Instant.parse(sample.get("measuredAt").toString())).distinct().sorted().toList();
+                long seconds = times.isEmpty() ? 0 : Duration.between(times.get(0), times.get(times.size() - 1)).toSeconds();
+                progress.put(metric.getValue(), Map.of("count", times.size(), "seconds", seconds));
+            }
+            session.put("progress", progress);
+            session.put("minimumSamples", calibrationMinimum);
+            session.put("minimumSeconds", calibrationDuration);
+        }
+        return sessions;
+    }
+
+    private Optional<Map<String, Object>> baseline(String company, String machine, boolean synthetic, String mode) {
+        return sql.queryForList("""
+            SELECT b.id,b.mode,b.created_at,b.statistics,s.device_id
+            FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id AND s.company_id=b.company_id AND s.machine_id=b.machine_id
+            JOIN devices learned ON learned.id=s.device_id AND learned.company_id=s.company_id
+            WHERE b.company_id=? AND b.machine_id=? AND learned.synthetic=?
+            AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
+            """, company, machine, synthetic, mode, mode).stream().findFirst();
+    }
+
+    @GetMapping("/machines/{machine}/baseline")
+    Object baselineSummary(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                           @PathVariable String machine) {
+        data.member(token, company);
+        var row = data.one("""
+            SELECT m.details,a.device_id,d.synthetic FROM machines m
+            LEFT JOIN device_assignments a ON a.company_id=m.company_id AND a.machine_id=m.id AND a.ended_at IS NULL
+            LEFT JOIN devices d ON d.company_id=m.company_id AND d.id=a.device_id
+            WHERE m.company_id=? AND m.id=? AND NOT m.archived
+            """, company, machine);
+        var mode = data.parse(row.get("details")).getOrDefault("baselineMode", "").toString();
+        var learned = baseline(company, machine, enabled(row.get("synthetic")), mode);
+        boolean learning = !sql.queryForList("""
+            SELECT id FROM calibration_sessions WHERE company_id=? AND machine_id=? AND status='COLLECTING'
+            """, company, machine).isEmpty();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("state", learning ? "Learning baseline" : learned.isPresent() ? "Baseline ready" : "Not calibrated");
+        learned.ifPresent(value -> {
+            var maintenance = sql.queryForList("""
+                SELECT r.id FROM maintenance_records r JOIN maintenance_tasks t ON t.company_id=r.company_id AND t.id=r.task_id
+                WHERE r.company_id=? AND t.machine_id=? AND r.created_at>? LIMIT 1
+                """, company, machine, value.get("created_at"));
+            if (!learning && (!maintenance.isEmpty() || (row.get("device_id") != null &&
+                    !Objects.equals(row.get("device_id"), value.get("device_id"))))) {
+                result.put("state", "Recalibration required");
+            }
+            result.put("mode", value.get("mode"));
+            result.put("completedAt", value.get("created_at"));
+            result.put("statistics", data.parse(value.get("statistics")));
+        });
+        return result;
     }
 
     @PostMapping("/machines/{machine}/calibrations")
@@ -72,6 +137,16 @@ class Condition {
         return Map.of("id", session);
     }
 
+    private List<Map<String, Object>> calibrationReadings(String company, String session) {
+        return sql.queryForList("""
+            SELECT r.payload FROM sensor_readings r JOIN calibration_sessions s
+            ON s.company_id=r.company_id AND s.machine_id=r.machine_id AND s.device_id=r.device_id
+            JOIN devices d ON d.company_id=s.company_id AND d.id=s.device_id
+            WHERE s.company_id=? AND s.id=? AND r.measured_at>=s.started_at AND r.synthetic=d.synthetic
+            ORDER BY r.measured_at DESC LIMIT 2000
+            """, company, session).stream().map(r -> data.parse(r.get("payload"))).toList();
+    }
+
     @PostMapping("/calibrations/{session}/{action}")
     @Transactional
     Object calibrationAction(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
@@ -81,13 +156,7 @@ class Condition {
         String machine = row.get("machine_id").toString();
         data.machine(company, machine);
         if ("calculate".equals(action) && "COLLECTING".equals(row.get("status"))) {
-            var readings = sql.queryForList("""
-                SELECT r.payload FROM sensor_readings r JOIN calibration_sessions s
-                ON s.company_id=r.company_id AND s.machine_id=r.machine_id AND s.device_id=r.device_id
-                JOIN devices d ON d.company_id=s.company_id AND d.id=s.device_id
-                WHERE s.company_id=? AND s.id=? AND r.measured_at>=s.started_at AND r.synthetic=d.synthetic
-                ORDER BY r.measured_at DESC LIMIT 2000
-                """, company, session).stream().map(r -> data.parse(r.get("payload"))).toList();
+            var readings = calibrationReadings(company, session);
             Map<?,?> statistics = call("/baseline", Map.of("readings", readings));
             sql.update("""
                 UPDATE calibration_sessions SET status='REVIEW',statistics=?,ended_at=UTC_TIMESTAMP(3)
@@ -122,6 +191,17 @@ class Condition {
             """, company, machine, machine));
     }
 
+    @GetMapping("/machines/{machine}/fault-events")
+    Object faultHistory(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                        @PathVariable String machine) {
+        data.member(token, company);
+        data.machine(company, machine);
+        return sql.queryForList("""
+            SELECT id,condition_name,created_at FROM fault_events
+            WHERE company_id=? AND machine_id=? ORDER BY created_at DESC,id LIMIT 100
+            """, company, machine);
+    }
+
     @PostMapping("/machines/{machine}/analyze")
     Object manual(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                   @PathVariable String machine) {
@@ -149,22 +229,13 @@ class Condition {
         var current = readings.get(readings.size() - 1);
         var newest = java.time.Instant.parse(current.get("measuredAt").toString());
         if (newest.isBefore(java.time.Instant.now().minusSeconds(staleSeconds))) return Map.of("condition", "Offline");
-        for (String group : List.of("temperature", "vibration", "sound")) {
-            if (!current.containsKey(group) && (!group.equals("sound") || readings.stream().anyMatch(row -> row.containsKey(group)))) {
-                alert(company, machine, "Sensor unavailable: " + group, "WARNING", Map.of("sensor", group));
-            }
-        }
         Map<String,Object> body = new HashMap<>();
         body.put("readings", readings);
         var details = data.parse(config.get("details"));
         body.put("thresholds", details.getOrDefault("thresholds", Map.of()));
         String mode = details.getOrDefault("baselineMode", "").toString();
-        sql.queryForList("""
-            SELECT b.statistics FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id
-            WHERE b.company_id=? AND b.machine_id=? AND s.device_id=? AND s.started_at>=?
-            AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
-            """, company, machine, device, config.get("started_at"), mode, mode)
-                .stream().findFirst().ifPresent(row -> body.put("baseline", data.parse(row.get("statistics"))));
+        baseline(company, machine, enabled(config.get("synthetic")), mode)
+                .ifPresent(row -> body.put("baseline", data.parse(row.get("statistics"))));
         Map<?,?> result = call("/analyze", body);
         String prediction = id();
         sql.update("INSERT INTO predictions(id,company_id,machine_id,result) VALUES (?,?,?,?)",
@@ -178,15 +249,14 @@ class Condition {
         if (result.get("evidence") instanceof Map<?,?> evidence) {
             for (String metric : List.of("temperatureC", "vibrationRms", "soundRms")) {
                 if (!(evidence.get(metric) instanceof Map<?,?> detail)) continue;
-                if (detail.get("forecast") instanceof Map<?,?> forecast) {
-                    if ("Threshold already exceeded".equals(forecast.get("status"))) {
-                        alert(company, machine, "Threshold exceeded: " + metric, "CRITICAL", detail);
-                    }
-                    if ("Potential threshold crossing".equals(forecast.get("status"))) {
-                        alert(company, machine, "Predicted threshold: " + metric, "WARNING", detail);
-                    }
+                if (Boolean.TRUE.equals(detail.get("thresholdExceeded"))) {
+                    alert(company, machine, "Threshold exceeded: " + metric,
+                            Boolean.TRUE.equals(detail.get("persistent")) ? "CRITICAL" : "WARNING", detail);
                 }
             }
+        }
+        if (result.get("faultRisk") instanceof Map<?,?> risk && risk.get("window") != null) {
+            alert(company, machine, "Experimental deterioration window", "WARNING", risk);
         }
         return result;
     }
@@ -240,7 +310,10 @@ class Condition {
             return ai.post().uri(endpoint).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .body(body).retrieve().body(Map.class);
         } catch (RestClientResponseException error) {
-            if (error.getStatusCode().value() == 422) throw Data.error(422, "Collect at least 12 healthy temperature and vibration samples");
+            if (error.getStatusCode().value() == 422) {
+                var detail = data.parse(error.getResponseBodyAsString()).get("detail");
+                throw Data.error(422, detail instanceof String message ? message : "Calibration samples could not be accepted");
+            }
             throw Data.error(503, "Analysis service unavailable");
         } catch (org.springframework.web.client.RestClientException error) {
             throw Data.error(503, "Analysis service unavailable");

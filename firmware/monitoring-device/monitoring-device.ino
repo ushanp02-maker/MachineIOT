@@ -1,3 +1,4 @@
+#include "MpuProfile.h"
 #include <ArduinoJson.h>
 #include <DallasTemperature.h>
 #include <OneWire.h>
@@ -11,7 +12,7 @@
 
 constexpr int VIBRATION_SAMPLES = 128;
 constexpr int AUDIO_SAMPLES = 256;
-constexpr int VIBRATION_HZ = 250;
+constexpr int VIBRATION_HZ = mpu::sampleHz;
 constexpr int AUDIO_HZ = 16000;
 
 OneWire oneWire(4);
@@ -93,15 +94,29 @@ bool detectMpu() {
   for (uint8_t address : {0x68, 0x69}) {
     Wire.beginTransmission(address);
     Wire.write(0x75);  // WHO_AM_I
-    if (Wire.endTransmission(false) != 0 ||
-        Wire.requestFrom(address, uint8_t(1)) != 1 || Wire.read() != 0x68) continue;
-    if (!writeMpu(address, 0x6B, 0x01)) continue;  // Wake and select PLL clock.
+    const uint8_t result = Wire.endTransmission(false);
+    if (result != 0 || Wire.requestFrom(address, uint8_t(1)) != 1) {
+      Serial.printf("MPU probe at 0x%02X: I2C read failed (status %u)\n", address, result);
+      continue;
+    }
+    const uint8_t identity = Wire.read();
+    const char *model = mpu::model(identity);
+    if (!model) {
+      Serial.printf("Unsupported MPU at 0x%02X, WHO_AM_I=0x%02X\n", address, identity);
+      continue;
+    }
+    // Clock from gyro PLL, enable all axes, set 1 kHz internal rate and ±2g.
+    if (!writeMpu(address, 0x6B, 0x01)) continue;
     delay(30);
-    if (!writeMpu(address, 0x1A, 0x02) || !writeMpu(address, 0x19, 3) ||
-        !writeMpu(address, 0x1C, 0x00)) continue;  // 94 Hz DLPF, 250 Hz, ±2g.
+    if (!writeMpu(address, 0x6C, 0x00) || !writeMpu(address, 0x1A, 0x02) ||
+        !writeMpu(address, 0x19, mpu::sampleDivider) || !writeMpu(address, 0x1C, 0x00) ||
+        (identity == mpu::MP6500 && !writeMpu(address, 0x1D, 0x02))) {
+      Serial.printf("%s at 0x%02X: initialization failed\n", model, address);
+      continue;
+    }
     mpuAddress = address;
     provisioning.sensors.vibration = "Detected";
-    Serial.printf("MPU6050 detected at 0x%02X\n", address);
+    Serial.printf("%s detected at 0x%02X, WHO_AM_I=0x%02X\n", model, address, identity);
     return true;
   }
   return false;
@@ -116,7 +131,7 @@ bool accelerometer(float axes[3]) {
     const uint8_t low = Wire.read();
     const int16_t raw = int16_t((uint16_t(high) << 8) | low);
     if (raw == INT16_MAX || raw == INT16_MIN) return false;
-    axes[i] = raw * (9.80665f / 16384.0f);
+    axes[i] = raw * (mpu::accelerationScale);
   }
   return true;
 }
@@ -288,6 +303,7 @@ void collectTemperature(JsonDocument &payload, bool converting, uint32_t started
 }
 
 void setup() {
+  Serial.setRxBufferSize(8192);
   Serial.begin(115200);
   pinMode(13, INPUT_PULLUP);
   WiFi.persistent(false);
@@ -303,7 +319,7 @@ void setup() {
   provisioning.setSaved(configured);
 
   if (provisioning.config.vibration) {
-    Wire.begin(21, 22, 400000);
+    Wire.begin(21, 22, 100000);
     Wire.setTimeOut(25);
     if (!detectMpu()) provisioning.sensors.vibration = "Not detected";
   }

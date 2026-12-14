@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
-from analysis import analyze, calibrate, forecast
+import pytest
+from analysis import analyze, calibrate
+from degradation import characterize, estimate
 
 
 def samples(count, slope=0):
@@ -13,56 +15,49 @@ def samples(count, slope=0):
     ]
 
 
-def test_uncalibrated_and_missing_sensor():
-    assert analyze(samples(20), None, {})["condition"] == "Uncalibrated"
-    baseline = calibrate(samples(20))
+def test_baseline_requires_observation_duration_and_rejects_drift():
+    with pytest.raises(ValueError, match="Collect"):
+        calibrate(samples(11))
+    with pytest.raises(ValueError, match="drift"):
+        calibrate(samples(30, 1))
+    assert calibrate(samples(20))["baselineVersion"] == "robust-1"
+
+
+def test_missing_sensor_and_single_sensor_assessment():
     batch = samples(20)
-    del batch[-1]["temperature"]
+    baseline = calibrate(batch)
+    for reading in batch:
+        del reading["temperature"]
     result = analyze(batch, baseline, {})
-    assert result["condition"] == "Insufficient data"
-    assert result["healthScore"] is None
+    assert result["condition"] == "Normal"
+    assert result["healthScore"] == 100
+    assert result["evidence"]["temperatureC"] == {"available": False}
+    assert result["faultRisk"]["window"] is None
+    assert set(calibrate(batch)["profiles"]) == {"vibrationRms"}
 
 
-def test_healthy_and_forecast():
-    baseline = calibrate(samples(20))
-    assert analyze(samples(20), baseline, {})["condition"] == "Healthy"
-    result = analyze(samples(20, .03), baseline, {"temperatureC": 40})
-    assert 14 < result["evidence"]["temperatureC"]["forecast"]["minutes"] < 17
-    assert result["dataSource"] == "synthetic"
-
-
-def test_persistent_excess_is_critical():
+def test_current_abnormality_remains_distinct_from_forecast():
     result = analyze(samples(20, 1), calibrate(samples(24)), {})
     assert result["condition"] == "Critical"
-    assert "Suspected overheating" in result["suspected"]
+    assert result["evidence"]["temperatureC"]["thresholdExceeded"]
+    assert result["faultRisk"]["window"] is None
 
 
-def test_short_history_does_not_forecast():
-    assert forecast([(0, 1.), (5, 2.)], 3., 2.)["status"] == "Insufficient historical data"
-
-
-def test_vibration_only_suppresses_even_vibration_forecast():
-    baseline = calibrate(samples(20))
-    reading_batch = samples(20)
-    for reading in reading_batch:
-        del reading["temperature"]
-        reading["vibration"]["vibrationRms"] = 2
-    result = analyze(reading_batch, baseline, {})
-    assert result["condition"] == "Insufficient data"
-    assert result["healthScore"] is None
-    assert result["evidence"]["vibrationRms"] == {"available": True}
-    assert not result["suspected"]
+def test_combined_rising_signals_yield_an_experimental_window():
+    profile = {"mean": 0, "median": 0, "scale": 1}
+    one = characterize([(i * 15, i * .25) for i in range(25)], profile)
+    one.update(available=True, trendReady=True)
+    assert estimate({"vibration": one})["window"] is None
+    result = estimate({"vibration": one, "temperature": one})
+    assert result["experimental"] and result["risk"] == "Elevated"
+    assert 0 < result["window"]["fromMinutes"] <= result["window"]["toMinutes"] <= 60
 
 
 def test_source_mismatch_and_mixed_calibration():
-    import pytest
-
     synthetic = samples(20)
     physical = [{**reading, "synthetic": False} for reading in synthetic]
     with pytest.raises(ValueError, match="single data source"):
         calibrate([*synthetic, *physical])
-    assert analyze(physical, calibrate(synthetic), {})["condition"] == "Uncalibrated"
-    mixed = analyze([*synthetic, *physical], calibrate(physical), {})
-    assert mixed["condition"] == "Insufficient data"
-    assert mixed["dataSource"] == "mixed"
-    assert analyze(physical, calibrate(physical), {})["condition"] == "Healthy"
+    assert analyze(physical, calibrate(synthetic), {})["healthScore"] is None
+    assert analyze([*synthetic, *physical], calibrate(physical), {})["dataSource"] == "mixed"
+    assert analyze(physical, calibrate(physical), {})["condition"] == "Normal"

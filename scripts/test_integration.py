@@ -109,6 +109,11 @@ def test_calibration_analysis_and_maintenance(context):
     request(endpoint + "/approve", admin, company, {})
     result = request(f"/machines/{machine}/analyze", admin, company, {})
     assert result["healthScore"] is not None and result["dataSource"] == "synthetic"
+    replacement, _ = provision(admin, company, machine)
+    summary = request(f"/machines/{machine}/baseline", admin, company)
+    assert summary["state"] == "Recalibration required" and summary["statistics"]["profiles"]["temperatureC"]["count"] == 15
+    assert replacement != device
+    assert request(f"/machines/{machine}/readings", admin, company)
     task = request("/tasks", admin, company, {"title": "Inspect fan", "priority": "HIGH", "machineId": machine})["id"]
     request("/tasks/" + task, admin, company, {"status": "COMPLETED", "kind": "INSPECTION", "notes": "Mounting inspected"}, "PATCH")
     assert any(row["task_id"] == task for row in request("/records", admin, company))

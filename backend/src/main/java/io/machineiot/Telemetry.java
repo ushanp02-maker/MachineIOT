@@ -358,9 +358,25 @@ class Telemetry {
     @GetMapping("/machines/{machine}/readings")
     Object history(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                    @PathVariable String machine, @RequestParam(required=false) Instant from,
-                   @RequestParam(required=false) Instant to, @RequestParam(defaultValue="240") int limit) {
+                   @RequestParam(required=false) Instant to, @RequestParam(defaultValue="240") int limit,
+                   @RequestParam(defaultValue="0") int bucketSeconds) {
         data.member(token, company);
         data.machine(company, machine);
+        if (bucketSeconds != 0) {
+            if (from == null || to == null || !to.isAfter(from) || bucketSeconds < 1 || bucketSeconds > 86400
+                    || java.time.Duration.between(from, to).toSeconds() / bucketSeconds > 2000) {
+                throw error(400, "Choose a bounded history range and bucket size");
+            }
+            return sql.queryForList("""
+                SELECT payload FROM (
+                    SELECT payload, measured_at, ROW_NUMBER() OVER (
+                        PARTITION BY TIMESTAMPDIFF(SECOND,?,measured_at) DIV ?
+                        ORDER BY measured_at DESC,event_id DESC) AS position
+                    FROM sensor_readings WHERE company_id=? AND machine_id=? AND measured_at BETWEEN ? AND ?
+                ) sampled WHERE position=1 ORDER BY measured_at
+                """, Timestamp.from(from), bucketSeconds, company, machine, Timestamp.from(from), Timestamp.from(to))
+                    .stream().map(row -> data.parse(row.get("payload"))).toList();
+        }
         return sql.queryForList("""
             SELECT payload FROM sensor_readings WHERE company_id=? AND machine_id=? AND measured_at BETWEEN ? AND ?
             ORDER BY measured_at DESC,event_id DESC LIMIT ?

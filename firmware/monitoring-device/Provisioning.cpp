@@ -54,6 +54,7 @@ Provisioning::Provisioning() : server(address, 80, 2) {}
 
 bool Provisioning::start() {
   if (open) return true;
+  if (usbActive) return false;
   if (hardwareId.length() < 4) return false;
   const String name = "MachineIOT-" + hardwareId.substring(6);
   WiFi.mode(WIFI_AP_STA);
@@ -131,8 +132,13 @@ void Provisioning::poll() {
     if (open) stop();
     ESP.restart();
   }
-  if (!open) return;
-  if (millis() - startedAt >= portalDuration) {
+  pollUsb();
+  if (!running() || rebootAt) return;
+  if (usbActive && (millis() - usbSeen >= 45000 || millis() - startedAt >= portalDuration)) {
+    endUsb();
+    return;
+  }
+  if (open && millis() - startedAt >= portalDuration) {
     Serial.println("Setup session expired. Restarting with saved configuration.");
     stop();
     // A previously unconfigured unit stays offline until the setup button is used.
@@ -147,9 +153,11 @@ void Provisioning::poll() {
     Serial.println(WiFi.localIP());
   } else if (tryingWifi && millis() - trialAt >= wifiTimeout) {
     tryingWifi = false;
+    wifiFailed = true;
     WiFi.disconnect(false, false);
     Serial.println("Trial Wi-Fi timed out. Check SSID, password and 2.4 GHz coverage.");
   }
+  if (!open) return;
   dns.processNextRequest();
   WiFiClient client = server.available();
   if (client) {
@@ -191,10 +199,12 @@ bool Provisioning::trialConnected(const DeviceConfig &next) const {
 }
 
 void Provisioning::status(JsonDocument &reply) {
+  reply["configured"] = saved;
   reply["hardware"] = hardwareId;
   reply["firmware"] = FIRMWARE_VERSION;
   reply["configuration"] = saved ? "Saved configuration available" : "Setup required";
   reply["wifi"] = tryingWifi ? "Connecting…" : (WiFi.status() == WL_CONNECTED ? "Connected" : "Disconnected");
+  reply["wifiState"] = tryingWifi ? "testing" : (WiFi.status() == WL_CONNECTED ? "connected" : wifiFailed ? "failed" : "disconnected");
   reply["pairing"] = paired.credential.length() ? "Paired. Save to apply." : credentialRejected ? "Credential rejected"
       : config.credential.length() ? "Credential stored" : "Pairing required";
   reply["mpu"] = config.vibration ? sensors.vibration : "Disabled";
@@ -257,6 +267,7 @@ void Provisioning::action(const String &path, const JsonDocument &input, JsonDoc
     trial.credential = "";
     trialAt = millis();
     tryingWifi = true;
+    wifiFailed = false;
     WiFi.begin(trial.ssid.c_str(), trial.password.length() ? trial.password.c_str() : nullptr);
     return message(reply, true, "Testing Wi-Fi. Watch the Wi-Fi status above. The saved settings have not changed.");
   }
@@ -301,7 +312,18 @@ void Provisioning::action(const String &path, const JsonDocument &input, JsonDoc
   config = next;
   saved = true;
   rebootAt = millis() + 750;
-  return message(reply, true, "Settings saved. Device is restarting. You can disconnect from the setup hotspot.");
+  return message(reply, true, "Settings saved. Device is restarting.");
+}
+
+void Provisioning::networks(JsonDocument &reply) {
+  const int count = WiFi.scanComplete();
+  reply["pending"] = count == WIFI_SCAN_RUNNING;
+  auto networks = reply["networks"].to<JsonArray>();
+  for (int i = 0; i < count && i < 30; i++) {
+    if (WiFi.SSID(i).length()) networks.add(WiFi.SSID(i));
+  }
+  reply["message"] = count > 0 ? "Scan complete. Choose a network or type its SSID."
+      : count == WIFI_SCAN_RUNNING ? "Still scanning…" : "No networks found. Enter the SSID manually and check 2.4 GHz coverage.";
 }
 
 void Provisioning::serve(WiFiClient &client) {
@@ -348,16 +370,8 @@ void Provisioning::serve(WiFiClient &client) {
       return respond(client, "200 OK", "text/html; charset=UTF-8", page);
     }
     if (path == "/status") status(reply);
-    else if (path == "/networks") {
-      const int count = WiFi.scanComplete();
-      reply["pending"] = count == WIFI_SCAN_RUNNING;
-      auto networks = reply["networks"].to<JsonArray>();
-      for (int i = 0; i < count && i < 30; i++) {
-        if (WiFi.SSID(i).length()) networks.add(WiFi.SSID(i));
-      }
-      reply["message"] = count > 0 ? "Scan complete. Choose a network or type its SSID."
-          : count == WIFI_SCAN_RUNNING ? "Still scanning…" : "No networks found. Enter the SSID manually and check 2.4 GHz coverage.";
-    } else {
+    else if (path == "/networks") networks(reply);
+    else {
       client.print("HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
       return;
     }

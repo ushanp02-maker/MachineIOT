@@ -2,6 +2,7 @@ import { matchesNotificationDate } from './notificationDate'
 import { ReportDatePicker } from './ReportDatePicker'
 import { downloadPdf } from './pdfExport'
 import { useState } from 'react'
+import { UsbProvisioning } from './UsbProvisioning'
 import { useSearchParams } from 'react-router-dom'
 import { Clipboard, Download } from 'lucide-react'
 import { api, emulator } from './api'
@@ -13,6 +14,7 @@ export function Devices({ company }: { company: Membership }) {
   const data = useData<RecordRow[]>('/devices', company.id, 8000)
   const assets = useData<Machine[]>('/machines', company.id)
   const [selected, setSelected] = useState('')
+  const [usbDevice, setUsbDevice] = useState('')
   const [pairing, setPairing] = useState<{ id: string; code: string }>()
   const history = useData<RecordRow[]>(selected ? '/devices/' + selected + '/history' : '', company.id)
   const connections = useData<RecordRow[]>(selected ? '/devices/' + selected + '/connections' : '', company.id, 8000)
@@ -39,7 +41,7 @@ export function Devices({ company }: { company: Membership }) {
           await api('/devices/' + selected, company.id, 'PATCH', { machineId: fields.machineId || null })
           data.refresh(); history.refresh()
         }}><Field label="Assigned machine" name="machineId" initial={device.machine_id} options={[['','Unassigned'],...(assets.data || []).map(m => [m.id,m.name] as [string,string])]} /></ActionForm>
-        <div className="inline-actions inset"><Action run={async () => { setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST')) }}>Issue pairing code</Action>
+        <div className="inline-actions inset">{device.synthetic !== true && device.active === true && <button type="button" className="button secondary" onClick={() => setUsbDevice(usbDevice === selected ? '' : selected)}>{usbDevice === selected ? 'Close USB setup' : 'Configure ESP32 via USB'}</button>}<Action run={async () => { setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST')) }}>Issue pairing code</Action>
           <Action destructive={device.active === true} run={async () => { await api('/devices/' + selected, company.id, 'PATCH', { active: !device.active }); data.refresh() }}>{device.active ? 'Disable device' : 'Activate device'}</Action>
           <Action destructive run={async () => { await api('/devices/' + selected, company.id, 'PATCH', { revoke: true }); data.refresh() }}>Revoke credential</Action></div>
       </>}
@@ -49,6 +51,12 @@ export function Devices({ company }: { company: Membership }) {
       <ErrorBox error={connections.error || history.error} />
       <Records rows={connections.data || []} columns={[[ 'state','Connection'],['created_at','Recorded']]} />
     </Panel>}
+    {device && usbDevice === selected && company.role === 'ADMIN' && device.synthetic !== true && device.active === true &&
+      <UsbProvisioning key={selected} deviceId={selected} hardwareId={typeof device.hardware_id === 'string' ? device.hardware_id : undefined}
+        pairingCode={pairing?.id === selected ? pairing.code : undefined}
+        issueCode={async () => setPairing(await api('/devices/' + selected + '/claim-code', company.id, 'POST'))}
+        consumeCode={() => setPairing(current => current?.id === selected ? undefined : current)}
+        saved={data.refresh} />}
   </Page>
 }
 
@@ -57,7 +65,7 @@ export function Calibration({ company }: { company: Membership }) {
   const [params, setParams] = useSearchParams()
   const machine = params.get('machine') || ''
   const sessions = useData<RecordRow[]>(machine ? '/machines/' + machine + '/calibrations' : '', company.id, 15000)
-  return <Page title="Calibration" description="Collect healthy samples, review machine-specific statistics, and approve a baseline.">
+  return <Page title="Baseline learning" description="Collect normal measurements, review the machine’s baseline, and approve it before monitoring.">
     <Panel title="Calibration sessions">
       <div className="filters"><label className="field">Machine<select value={machine} onChange={event => setParams(event.target.value ? { machine: event.target.value } : {})}><option value="">Select a machine</option>{assets.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label></div>
       <ErrorBox error={sessions.error || assets.error} />
@@ -65,8 +73,19 @@ export function Calibration({ company }: { company: Membership }) {
         await api('/machines/' + machine + '/calibrations', company.id, 'POST', fields)
         sessions.refresh()
       }}><Field label="Operating mode" name="mode" initial="Normal operating load" required /></ActionForm>}
-      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}</small></span><Badge>{String(row.status)}</Badge></summary>
+      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}</small></span><Badge>{row.status === 'COLLECTING' ? 'Learning baseline' : row.status === 'APPROVED' ? 'Baseline ready' : String(row.status)}</Badge></summary>
         <div className="prediction-body">
+          {row.progress != null && <div className="learning-progress">
+            {Object.entries(row.progress as Record<string, { count: number; seconds: number }>).map(([metric, progress]) => {
+              const minimum = Number(row.minimumSamples)
+              const duration = Number(row.minimumSeconds)
+              const percent = Math.min(100, 100 * Math.min(progress.count / minimum, duration ? progress.seconds / duration : 1))
+              return <label key={metric}>{({ temperatureC: 'Temperature', vibrationRms: 'Vibration', soundRms: 'Acoustic' } as Record<string, string>)[metric]}
+                <progress value={percent} max={100} />
+                <small>{progress.count}/{minimum} samples · {progress.seconds}/{duration}s</small>
+              </label>
+            })}
+          </div>}
           {row.statistics != null && <Records rows={Object.entries((row.statistics as { profiles: Record<string, RecordRow> }).profiles).map(([metric, profile]) => ({ metric, ...profile }))} columns={[[ 'metric','Metric'],['count','Samples'],['mean','Mean'],['std','Standard deviation'],['median','Median'],['p05','P05'],['p95','P95'],['upper','Upper bound']]} />}
           {company.role === 'ADMIN' && ['COLLECTING','REVIEW'].includes(String(row.status)) && <div className="inline-actions">
             <Action run={async () => {

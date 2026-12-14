@@ -9,14 +9,23 @@ export type Reading = {
   eventId: string; machineId: string; deviceId: string; measuredAt: string; synthetic: boolean
   temperature?: { temperatureC?: number }; vibration?: { vibrationRms?: number }; sound?: { soundRms?: number }
 }
+export type FaultRisk = {
+  risk: string; window?: { fromMinutes: number; toMinutes: number } | null; contributors?: string[]
+  scenarioCoverage?: number
+}
+export type BaselineProfile = { median: number; lower?: number; p05: number; upper: number; count: number }
+export type BaselineSummary = {
+  state: string; mode?: string; completedAt?: string
+  statistics?: { baselineVersion?: string; profiles: Record<string, BaselineProfile> }
+}
 export type Prediction = { id: string; machine_id: string; name: string; created_at: string; result: {
   condition: string; healthScore: number | null; suspected: string[]; actions: string[]
-  dataSource: string; modelVersion: string; evidence: RecordRow
+  dataSource: string; modelVersion: string; evidence: RecordRow; faultRisk?: FaultRisk; scoreExplanation?: string
 }}
 export const metrics = [
-  { id: 'temperature', title: 'Temperature', field: 'temperatureC', unit: '°C', color: '#4169e1' },
-  { id: 'vibration', title: 'Vibration', field: 'vibrationRms', unit: 'm/s² RMS', color: '#089e83' },
-  { id: 'sound', title: 'Acoustic', field: 'soundRms', unit: 'relative RMS', color: '#955adc' },
+  { id: 'temperature', title: 'Temperature', field: 'temperatureC', unit: '°C', color: '#EF4444' },
+  { id: 'vibration', title: 'Vibration', field: 'vibrationRms', unit: 'm/s² RMS', color: '#3B82F6' },
+  { id: 'sound', title: 'Acoustic', field: 'soundRms', unit: 'relative RMS', color: '#A855F7' },
 ] as const
 
 export function value(reading: Reading, metric: typeof metrics[number]) {
@@ -45,9 +54,7 @@ export function machineStatus(machine: Machine, reading?: Reading, prediction?: 
   if (now - asUtc(lastSeen).getTime() > staleAfter) return 'Offline'
   const measurement = validReading?.measuredAt || machine.last_measurement
   if (!measurement || now - asUtc(measurement).getTime() > staleAfter) return 'Stale data'
-  if (validReading && metrics.some(metric =>
-    (metric.id !== 'sound' || prediction?.result.evidence[metric.field] !== undefined)
-    && value(validReading, metric) === undefined)) return 'Insufficient data'
+  if (validReading && metrics.every(metric => value(validReading, metric) === undefined)) return 'Insufficient data'
   if (prediction && (asUtc(prediction.created_at).getTime() < mounted ||
       prediction.result.dataSource !== (machine.synthetic ? 'synthetic' : 'device'))) return 'Uncalibrated'
   return prediction?.result.condition || 'Uncalibrated'

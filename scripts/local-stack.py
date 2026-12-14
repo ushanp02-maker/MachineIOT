@@ -336,12 +336,20 @@ def snapshot_users(folder, project):
         raise StackError("The Firebase export is incomplete, unreadable, or for a different project.") from error
 
 
+def snapshot_folder(record):
+    run = record.get("run", "")
+    name = record.get("snapshot", "firebase-export")
+    if not re.fullmatch(r"[0-9a-f]{32}", run) or name not in ("firebase-export", "firebase-export-explicit"):
+        raise StackError("Invalid Firebase snapshot reference.")
+    return STATE / "runs" / run / name
+
+
 def imported_snapshot(session, uids, populated):
     if SNAPSHOT.exists():
         record = load(SNAPSHOT)
         if any(record[key] != session[key] for key in ("project", "volume", "endpoint")):
             raise StackError("The saved Firebase data belongs to a different project or MySQL volume.")
-        folder = STATE / "runs" / record["run"] / "firebase-export"
+        folder = snapshot_folder(record)
     elif (ROOT / ".firebase").exists():
         folder = ROOT / ".firebase"
     elif populated or DEMO_STATE.exists():
@@ -427,6 +435,56 @@ def stop_worker(session, name, timeout):
     return result.is_file() and load(result)["clean"]
 
 
+def validated_snapshot(session, uids, name):
+    record = {key: session[key] for key in ("project", "volume", "endpoint", "run")}
+    record["snapshot"] = name
+    folder = snapshot_folder(record)
+    try:
+        if not uids.issubset(snapshot_users(folder, session["project"])):
+            return None
+        if SNAPSHOT.exists():
+            previous = snapshot_folder(load(SNAPSHOT))
+        else:
+            previous = ROOT / ".firebase"
+        if previous.exists() and database_export_files(previous) and not database_export_files(folder):
+            return None
+    except (StackError, ValueError, KeyError, OSError):
+        return None
+    return record
+
+
+def database_export_files(folder):
+    metadata = load(folder / "firebase-export-metadata.json")
+    database = (folder / metadata["database"]["path"]).resolve()
+    if not database.is_relative_to(folder.resolve()):
+        raise StackError("Invalid Firebase database export path.")
+    return list(database.glob("*.json"))
+
+
+def stage_firebase_snapshot(session, uids):
+    name = "firebase-export-explicit"
+    if (record := validated_snapshot(session, uids, name)) is not None:
+        # A retry while Firebase is still live must export current state, not promote this copy.
+        if not running(service_dir(session, "firebase")):
+            return record
+    if not running(service_dir(session, "firebase")):
+        return validated_snapshot(session, uids, "firebase-export")
+    folder = run_dir(session) / name
+    if folder.exists():
+        folder.rename(run_dir(session) / ("firebase-export-attempt-" + uuid4().hex))
+    try:
+        say("Exporting Firebase into a new staging directory before stopping the emulator.")
+        result = command([executable("node"), firebase_cli(), "emulators:export", folder,
+                          "--project", session["project"], "--non-interactive"],
+                         cwd=service_dir(session, "firebase"), timeout=150, check=False)
+        write_log(LOGS / "firebase-export.log", result.stdout.splitlines(keepends=True))
+        if result.returncode == 0:
+            return validated_snapshot(session, uids, name)
+    except (StackError, OSError):
+        say("Live export unavailable. Trying Firebase’s graceful export on exit.")
+    return None
+
+
 def stop_stack(session):
     container = session.get("mysql")
     docker = None
@@ -438,18 +496,19 @@ def stop_stack(session):
         stop_worker(session, name, timeout=90 if name == "demo" else 45)
     directory = service_dir(session, "firebase")
     if directory.is_dir():
-        clean = stop_worker(session, "firebase", timeout=180)
-        if clean and session.get("import_verified"):
-            folder = run_dir(session) / "firebase-export"
+        if session.get("import_verified"):
             uids, _ = mysql_users(docker)
-            if not uids.issubset(snapshot_users(folder, session["project"])):
-                raise StackError("The final Firebase export is missing accounts referenced by MySQL. "
-                                 "The previous snapshot and MySQL were preserved.")
-            save(SNAPSHOT, {key: session[key] for key in ("project", "volume", "endpoint", "run")})
+            record = stage_firebase_snapshot(session, uids)
+            clean = stop_worker(session, "firebase", timeout=180)
+            if record is None and clean:
+                record = validated_snapshot(session, uids, "firebase-export")
+            if record is None:
+                raise StackError("Firebase export could not be validated. MySQL and the last verified snapshot are preserved. "
+                                 "See the recovery instructions before restarting.")
+            save(SNAPSHOT, record)
             say("Saved Firebase Authentication and Realtime Database data.")
-        elif session.get("import_verified"):
-            raise StackError("Firebase did not complete its export. The previous snapshot and MySQL were preserved. "
-                             "See README.md for recovery.")
+        else:
+            stop_worker(session, "firebase", timeout=180)
     if container and session.get("stop_mysql", True):
         say("Stopping the MachineIOT MySQL container.")
         command([docker, "stop", "--time", "30", container], timeout=60)
@@ -540,14 +599,15 @@ def start_stack(project):
         say("Starting the React frontend on port 5173.")
         frontend = launch(session, "frontend", [node, "node_modules/vite/bin/vite.js"], ROOT / "frontend")
         wait_for("React and its API proxy", frontend_ready, 60, frontend)
-        session["stop_mysql"] = True
-        save(ACTIVE, session)
     except (Exception, KeyboardInterrupt):
         say("Startup did not finish. Stopping the services started by this run.")
         if not session.get("mysql") and session["stop_mysql"]:
             session["mysql"] = mysql_container(docker, all_states=True)
             save(ACTIVE, session)
-        stop_stack(session)
+        try:
+            stop_stack(session)
+        except (StackError, OSError) as shutdown_error:
+            say(f"Automatic shutdown stopped safely: {shutdown_error}")
         raise
     return session
 
@@ -693,7 +753,14 @@ def supervise(directory, name, cwd, args):
         try:
             options = {"start_new_session": True}
             if WINDOWS:
-                windows_job()
+                try:
+                    windows_job()
+                except OSError:
+                    # Nested jobs can be denied by Windows Terminal or managed desktop tooling.
+                    # The lock, stop marker and private child console still track the owned service.
+                    say("Windows Job containment unavailable; using private console supervision.")
+                    with log.open("a", encoding="utf-8") as handle:
+                        handle.write("Windows Job containment unavailable; worker will stop its private child console.\n")
                 startup = sp.STARTUPINFO()
                 startup.dwFlags |= sp.STARTF_USESHOWWINDOW
                 startup.wShowWindow = 0  # SW_HIDE
@@ -719,21 +786,69 @@ def supervise(directory, name, cwd, args):
             raise
 
 
+def recover_stale_state(session):
+    if any(running(service_dir(session, name)) for name in SERVICES):
+        raise StackError("A MachineIOT worker is still active. Use normal shutdown.")
+    for port in (9099, 9000, 8100, 8086, 5173):
+        available_port(port)
+    docker, endpoint = docker_engine(launch=False)
+    container = mysql_container(docker, all_states=True)
+    if not container or container != session.get("mysql") or endpoint != session.get("endpoint"):
+        raise StackError("Cannot verify the MySQL data associated with this stale run.")
+    if not mysql_container(docker):
+        raise StackError("Start the existing MySQL container before recovery so its data can be verified.")
+    volume = mysql_volume(docker, container)
+    volume["server"] = mysql_query(docker, "SELECT @@server_uuid")[0]
+    if volume != session.get("volume"):
+        raise StackError("The current MySQL volume does not match the stale run.")
+    uids, populated = mysql_users(docker)
+    record = stage_firebase_snapshot(session, uids)
+    if record is not None:
+        save(SNAPSHOT, record)
+    else:
+        if not populated and not uids:
+            imported_snapshot(session, uids, False)
+        else:
+            imported_snapshot(session, uids, True)
+    destination = run_dir(session) / ("recovered-active-" + uuid4().hex + ".json")
+    ACTIVE.rename(destination)
+    say("Archived stale launcher state. Existing MySQL and Firebase exports were preserved. Run start.bat.")
+
+
+def keep_manager_visible(session):
+    if not WINDOWS:
+        return
+    say("Keep this window open while using MachineIOT. Run stop.bat from another window for graceful shutdown.")
+    try:
+        while ACTIVE.exists() and load(ACTIVE).get("run") == session["run"]:
+            failed = [name for name in SERVICES[1:] if not running(service_dir(session, name))]
+            if failed:
+                raise StackError("Managed service exited: " + ", ".join(failed) + ". Check logs and run stop.bat.")
+            time.sleep(2)
+    except KeyboardInterrupt:
+        with lock(STATE / "manager.lock"):
+            if ACTIVE.exists() and load(ACTIVE).get("run") == session["run"]:
+                stop_stack(load(ACTIVE))
+
+
 def main(action):
-    if action not in ("start", "demo", "stop"):
+    if action not in ("start", "demo", "stop", "recover"):
         raise StackError("Choose start, demo, or stop.")
     STATE.mkdir(exist_ok=True)
     LOGS.mkdir(exist_ok=True)
     with lock(STATE / "manager.lock"):
-        if action == "stop" and not ACTIVE.exists():
+        if action in ("stop", "recover") and not ACTIVE.exists():
             say("There is no managed MachineIOT stack to stop.")
             return
         project = config()
-        if action == "stop":
+        if action in ("stop", "recover"):
             session = load(ACTIVE)
             if session["project"] != project:
                 raise StackError("Restore the Firebase project used at startup before stopping MachineIOT.")
-            stop_stack(session)
+            if action == "recover":
+                recover_stale_state(session)
+            else:
+                stop_stack(session)
             return
         if action == "demo" and os.environ.get("DEMO_ENABLED", "").lower() != "true":
             raise StackError("Set DEMO_ENABLED=true in the local .env to run the synthetic publisher.")
@@ -752,6 +867,7 @@ def main(action):
                 webbrowser.open(WEB)
         except OSError:
             say(f"Could not open the browser automatically. Open {WEB} in your browser.")
+    keep_manager_visible(session)
 
 
 if __name__ == "__main__":

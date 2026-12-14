@@ -1,110 +1,24 @@
 {
-  "modelVersion": "synthetic-rf-1.0",
-  "dataSource": "synthetic-only",
-  "experimental": true,
-  "seed": 2107,
-  "features": [
-    "temperatureDelta",
-    "vibrationDelta",
-    "acousticDelta",
-    "temperatureSlope",
-    "vibrationSlope",
-    "acousticSlope"
-  ],
-  "labels": [
-    "healthy",
-    "overheating",
-    "vibration",
-    "sound",
-    "combined"
-  ],
-  "trainExperiments": 75,
-  "testExperiments": 25,
-  "classification": {
-    "healthy": {
-      "precision": 0.96,
-      "recall": 1.0,
-      "f1-score": 0.9795918367346939,
-      "support": 24.0
-    },
-    "overheating": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 8.0
-    },
-    "vibration": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 24.0
-    },
-    "sound": {
-      "precision": 1.0,
-      "recall": 0.95,
-      "f1-score": 0.9743589743589743,
-      "support": 20.0
-    },
-    "combined": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 24.0
-    },
-    "accuracy": 0.99,
-    "macro avg": {
-      "precision": 0.992,
-      "recall": 0.99,
-      "f1-score": 0.9907901622187337,
-      "support": 100.0
-    },
-    "weighted avg": {
-      "precision": 0.9904,
-      "recall": 0.99,
-      "f1-score": 0.9899738356881214,
-      "support": 100.0
-    }
-  },
+  "modelVersion": "degradation-sim-1",
+  "dataSource": "synthetic degradation proxy",
+  "training": "fixed model; no fitting",
+  "experiments": 120,
+  "horizonMinutes": 60,
   "confusionMatrix": [
     [
-      24,
-      0,
-      0,
-      0,
+      40,
       0
     ],
     [
-      0,
-      8,
-      0,
-      0,
-      0
-    ],
-    [
-      0,
-      0,
-      24,
-      0,
-      0
-    ],
-    [
-      1,
-      0,
-      0,
-      19,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      24
+      36,
+      44
     ]
   ],
-  "forecastEvaluation": {
-    "eligibleWindows": 24,
-    "forecastWindows": 24,
-    "maeMinutes": 0.20013888888888895
-  }
+  "precision": 1.0,
+  "recall": 0.55,
+  "f1": 0.7096774193548387,
+  "falseAlarmRate": 0.0,
+  "matchedWindows": 44,
+  "midpointMAEMinutes": 3.102272727272727,
+  "matchedWindowCoverage": 0.9318181818181818
 }
