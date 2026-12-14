@@ -39,3 +39,30 @@ def test_persistent_excess_is_critical():
 
 def test_short_history_does_not_forecast():
     assert forecast([(0, 1.), (5, 2.)], 3., 2.)["status"] == "Insufficient historical data"
+
+
+def test_vibration_only_suppresses_even_vibration_forecast():
+    baseline = calibrate(samples(20))
+    reading_batch = samples(20)
+    for reading in reading_batch:
+        del reading["temperature"]
+        reading["vibration"]["vibrationRms"] = 2
+    result = analyze(reading_batch, baseline, {})
+    assert result["condition"] == "Insufficient data"
+    assert result["healthScore"] is None
+    assert result["evidence"]["vibrationRms"] == {"available": True}
+    assert not result["suspected"]
+
+
+def test_source_mismatch_and_mixed_calibration():
+    import pytest
+
+    synthetic = samples(20)
+    physical = [{**reading, "synthetic": False} for reading in synthetic]
+    with pytest.raises(ValueError, match="single data source"):
+        calibrate([*synthetic, *physical])
+    assert analyze(physical, calibrate(synthetic), {})["condition"] == "Uncalibrated"
+    mixed = analyze([*synthetic, *physical], calibrate(physical), {})
+    assert mixed["condition"] == "Insufficient data"
+    assert mixed["dataSource"] == "mixed"
+    assert analyze(physical, calibrate(physical), {})["condition"] == "Healthy"

@@ -207,7 +207,10 @@ class Workspace {
         data.platform(token);
         return switch (section) {
             case "companies" -> sql.queryForList("SELECT id,name,active,created_at FROM companies ORDER BY name");
-            case "devices" -> sql.queryForList("SELECT * FROM platform_devices ORDER BY label");
+            case "devices" -> sql.queryForList("SELECT * FROM platform_devices ORDER BY label").stream().map(row -> {
+                row.put("hardware_id", HardwareIds.canonical(row.get("hardware_id").toString()));
+                return row;
+            }).toList();
             case "device-totals" -> sql.queryForList("SELECT active,synthetic,COUNT(*) AS total FROM devices GROUP BY active,synthetic");
             case "audit" -> sql.queryForList("SELECT * FROM audit_logs WHERE company_id IS NULL ORDER BY created_at DESC LIMIT 100");
             case "status" -> health();
@@ -219,13 +222,19 @@ class Workspace {
     @Transactional
     void platformDevice(@AuthenticationPrincipal FirebaseToken token, @RequestBody Map<String,Object> body) {
         data.platform(token);
-        String hardware = field(body, "hardwareId", 100);
+        String hardware = HardwareIds.canonical(field(body, "hardwareId", 100));
         String label = field(body, "label", 160);
         boolean active = !Boolean.FALSE.equals(body.get("active"));
-        sql.update("""
+        String[] aliases = HardwareIds.aliases(hardware);
+        if (sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id IN (?,?,?)", (Object[]) aliases).isEmpty()) {
+            sql.update("""
             INSERT INTO platform_devices(hardware_id,label,active) VALUES (?,?,?)
             ON DUPLICATE KEY UPDATE label=?,active=?
             """, hardware, label, active, label, active);
+        } else {
+            sql.update("UPDATE platform_devices SET label=?,active=? WHERE hardware_id IN (?,?,?)",
+                    label, active, aliases[0], aliases[1], aliases[2]);
+        }
         data.audit(null, token.getUid(), "PLATFORM_DEVICE_UPDATED", hardware);
     }
 

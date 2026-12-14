@@ -1,3 +1,4 @@
+import { matchesNotificationDate } from './notificationDate'
 import { ReportDatePicker } from './ReportDatePicker'
 import { downloadPdf } from './pdfExport'
 import { useState } from 'react'
@@ -94,11 +95,103 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const [selected, setSelected] = useState<RecordRow>()
   const admin = company.role === 'ADMIN'
   const items = tasks.data || []
+  const [recordSearch, setRecordSearch] = useState('')
+  const [appliedRecordSearch, setAppliedRecordSearch] = useState('')
+  const [taskSearch, setTaskSearch] = useState('')
+  const [appliedTaskSearch, setAppliedTaskSearch] = useState('')
+  const [priorityFilter, setPriorityFilter] = useState('ALL')
+  const [taskStatusFilter, setTaskStatusFilter] = useState('ALL')
+
+  const taskQuery = appliedTaskSearch.trim().toLowerCase()
+
+  const filteredTasks = items.filter(row =>
+    (priorityFilter === 'ALL' || row.priority === priorityFilter) &&
+    (taskStatusFilter === 'ALL' || row.status === taskStatusFilter) &&
+    [row.title, row.machine_name].some(value =>
+      String(value ?? '').toLowerCase().includes(taskQuery)
+    )
+  )
+
+
+  const recordQuery = appliedRecordSearch.trim().toLowerCase()
+
+  const filteredRecords = items.filter(row =>
+    [row.machine_name, row.title, row.kind, row.notes].some(value =>
+      String(value ?? '').toLowerCase().includes(recordQuery)
+    )
+  )
+  const exportRecordsCsv = () => {
+    const columns = [
+      ['machine_name', 'Machine'],
+      ['title', 'Task'],
+      ['kind', 'Work type'],
+      ['notes', 'Notes'],
+      ['created_at', 'Recorded']
+    ]
+
+    const escapeCsv = (value: unknown) => {
+      let text = String(value ?? '')
+      if (/^\s*[=+\-@]|^[\t\r\n]/.test(text)) {
+        text = "'" + text
+      }
+      return '"' + text.replace(/"/g, '""') + '"'
+    }
+
+    const csv = [
+      columns.map(([, label]) => escapeCsv(label)).join(','),
+      ...filteredRecords.map(row =>
+        columns.map(([key]) => escapeCsv(row[key])).join(',')
+      )
+    ].join('\r\n')
+
+    const blob = new Blob(['\uFEFF', csv], {
+      type: 'text/csv;charset=utf-8;'
+    })
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'maintenance-records-' +
+      new Date().toISOString().slice(0, 10) + '.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const proposed = predictions.data?.filter(p => p.result.actions.length).filter((p, i, list) => list.findIndex(other => other.machine_id === p.machine_id) === i) || []
   const picked = proposed.find(p => p.id === suggestion)
   return <Page title={section === 'calendar' ? 'Maintenance calendar' : section === 'records' ? 'Maintenance records' : 'Maintenance tasks'}
     description={section === 'calendar' ? 'Upcoming and completed work grouped by scheduled date.' : 'Track inspections, repairs, and servicing for company assets.'}>
     <ErrorBox error={tasks.error} />
+    {section === 'tasks' && !tasks.error && tasks.data && <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
+      gap: 12,
+      marginBottom: 16
+    }}>
+      {[
+        { label: 'Total tasks', count: items.length, color: '#2563eb' },
+        { label: 'Open tasks', count: items.filter(row => row.status === 'OPEN').length, color: '#dc2626' },
+        { label: 'In progress', count: items.filter(row => row.status === 'IN_PROGRESS').length, color: '#d97706' },
+        { label: 'Completed', count: items.filter(row => row.status === 'COMPLETED').length, color: '#16a34a' }
+      ].map(item => (
+        <div key={item.label} style={{
+          background: '#ffffff',
+          border: '1px solid #dce5f0',
+          borderRadius: 10,
+          padding: 16
+        }}>
+          <div style={{ fontSize: 13, color: '#64748b' }}>
+            {item.label}
+          </div>
+          <strong style={{ fontSize: 28, color: item.color }}>
+            {item.count}
+          </strong>
+        </div>
+      ))}
+    </div>}
+
     {section === 'tasks' && admin && <Panel title="Create maintenance task">
       {proposed.length > 0 && <div className="filters"><label className="field">Suggested from prediction<select value={suggestion} onChange={event => setSuggestion(event.target.value)}>
         <option value="">Create manually</option>{proposed.map(p => <option key={p.id} value={p.id}>{p.name} · {p.result.actions[0]}</option>)}</select></label></div>}
@@ -114,9 +207,134 @@ export function Maintenance({ company, profile, section }: { company: Membership
       {items.some(row => row.due_date) ? [...new Set(items.filter(row => row.due_date).map(row => String(row.due_date)))].sort().map(day =>
         <div className="calendar-day" key={day}><h3>{day}</h3><Records rows={items.filter(row => row.due_date === day)} columns={[[ 'title','Task'],['machine_name','Machine'],['status','Status'],['technician','Technician']]} /></div>) : <Empty>No scheduled work.</Empty>}
     </Panel> : <Panel title={section === 'records' ? 'Completed work and inspection notes' : 'Task list'}>
-      <Records rows={items} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
+      {section === 'tasks' && <>
+        <form
+          className="filters"
+          style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+          onSubmit={event => {
+            event.preventDefault()
+            setAppliedTaskSearch(taskSearch)
+          }}
+        >
+          <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+            Search maintenance tasks
+            <input
+              type="search"
+              placeholder="Search by task or machine name..."
+              value={taskSearch}
+              onChange={event => {
+                setTaskSearch(event.target.value)
+                if (!event.target.value.trim()) setAppliedTaskSearch('')
+              }}
+            />
+          </label>
+
+          <label className="field">
+            Filter by priority
+            <select
+              value={priorityFilter}
+              onChange={event => setPriorityFilter(event.target.value)}
+            >
+              <option value="ALL">All priorities</option>
+              <option value="LOW">Low</option>
+              <option value="NORMAL">Normal</option>
+              <option value="HIGH">High</option>
+              <option value="URGENT">Urgent</option>
+            </select>
+          </label>
+
+          <label className="field">
+            Filter by status
+            <select
+              value={taskStatusFilter}
+              onChange={event => setTaskStatusFilter(event.target.value)}
+            >
+              <option value="ALL">All statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="IN_PROGRESS">In progress</option>
+              <option value="COMPLETED">Completed</option>
+            </select>
+          </label>
+
+          <button type="submit" className="button primary">
+            Search
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setTaskSearch('')
+              setAppliedTaskSearch('')
+              setPriorityFilter('ALL')
+              setTaskStatusFilter('ALL')
+            }}
+          >
+            Reset filters
+          </button>
+        </form>
+
+        <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+          Showing {filteredTasks.length} of {items.length} tasks
+        </p>
+      </>}
+
+      {section === 'records' && <>
+        <form
+          className="filters"
+          style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+          onSubmit={event => {
+            event.preventDefault()
+            setAppliedRecordSearch(recordSearch)
+          }}
+        >
+          <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+            Search maintenance records
+            <input
+              type="search"
+              placeholder="Search machine, task, work type or notes..."
+              value={recordSearch}
+              onChange={event => {
+                setRecordSearch(event.target.value)
+                if (!event.target.value.trim()) setAppliedRecordSearch('')
+              }}
+            />
+          </label>
+
+          <button type="submit" className="button primary">
+            Search
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setRecordSearch('')
+              setAppliedRecordSearch('')
+            }}
+          >
+            Reset filters
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!filteredRecords.length || Boolean(tasks.error)}
+            onClick={exportRecordsCsv}
+          >
+            Export CSV
+          </button>
+        </form>
+
+        <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+          Showing {filteredRecords.length} of {items.length} records
+        </p>
+      </>}
+
+      {section === 'records' && filteredRecords.length === 0
+        ? <Empty>{items.length ? 'No matching maintenance records.' : 'No maintenance records.'}</Empty>
+        : section === 'tasks' && filteredTasks.length === 0
+        ? <Empty>{items.length ? 'No matching maintenance tasks.' : 'No maintenance tasks.'}</Empty>
+        : <Records rows={section === 'records' ? filteredRecords : filteredTasks} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
         [[ 'title','Task'],['machine_name','Machine'],['priority','Priority'],['due_date','Due date'],['status','Status'],['technician','Technician']]}
-        actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />
+        actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />}
     </Panel>}
     {selected && <Panel title={'Update ' + selected.title}><ActionForm key={String(selected.id)} label="Save task update" submit={async fields => {
       const payload = fields.notes ? fields : { status: fields.status }
@@ -128,13 +346,182 @@ export function Maintenance({ company, profile, section }: { company: Membership
 
 export function Notifications({ company }: { company: Membership }) {
   const data = useData<RecordRow[]>('/notifications', company.id, 10000)
+  const [severity, setSeverity] = useState('ALL')
+  const [status, setStatus] = useState('ALL')
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+
+  const searchQuery = appliedSearch.trim().toLowerCase()
+
+  const notifications = data.data || []
+
+  const filteredNotifications = notifications.filter(row => {
+    const rowStatus = row.resolved
+      ? 'RESOLVED'
+      : row.acknowledged
+        ? 'ACKNOWLEDGED'
+        : 'NEW'
+
+    const matchesDate = matchesNotificationDate(
+      row.created_at, fromDate, toDate
+    )
+
+    return (
+      matchesDate &&
+      (severity === 'ALL' || row.severity === severity) &&
+      (status === 'ALL' || rowStatus === status) &&
+      String(row.kind ?? '').toLowerCase().includes(searchQuery)
+    )
+  })
+
   return <Page title="Notifications" description="Review, acknowledge, and resolve monitoring and maintenance alerts.">
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
+      gap: 12,
+      marginBottom: 16
+    }}>
+      {[
+        { label: 'Total notifications', count: notifications.length, color: '#2563eb' },
+        { label: 'Critical alerts', count: notifications.filter(row => row.severity === 'CRITICAL').length, color: '#dc2626' },
+        { label: 'New notifications', count: notifications.filter(row => !row.acknowledged && !row.resolved).length, color: '#d97706' },
+        { label: 'Resolved', count: notifications.filter(row => row.resolved).length, color: '#16a34a' }
+      ].map(item => (
+        <div key={item.label} style={{
+          background: '#ffffff',
+          border: '1px solid #dce5f0',
+          borderRadius: 10,
+          padding: 16
+        }}>
+          <div style={{ fontSize: 13, color: '#64748b' }}>
+            {item.label}
+          </div>
+          <strong style={{ fontSize: 28, color: item.color }}>
+            {item.count}
+          </strong>
+        </div>
+      ))}
+    </div>
     <Panel title="Alert inbox"><ErrorBox error={data.error} />
-      {data.data?.length ? <div className="prediction-list">{data.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
+      <form
+        className="filters"
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap', background: '#f7faff', padding: 16, margin: '0 17px 16px', borderRadius: 10, border: '1px solid #dce5f0' }}
+        onSubmit={event => {
+          event.preventDefault()
+          setAppliedSearch(search)
+        }}
+      >
+        <label className="field" style={{ flex: '1 1 260px', minWidth: 0, maxWidth: '100%' }}>
+          Search notifications
+          <input
+            type="search"
+            placeholder="Search by notification name..." style={{ width: "100%", minHeight: 38 }}
+            value={search}
+            onChange={event => {
+              setSearch(event.target.value)
+              if (!event.target.value.trim()) setAppliedSearch('')
+            }}
+          />
+        </label>
+
+        <button type="submit" className="button primary">
+          Search
+        </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => {
+            setSearch('')
+            setAppliedSearch('')
+            setSeverity('ALL')
+            setStatus('ALL')
+            setFromDate('')
+            setToDate('')
+          }}
+        >
+          Reset filters
+        </button>
+      </form>
+      <div className="filters"
+        style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+
+        <label className="field">
+          Severity
+          <select value={severity}
+            onChange={event => setSeverity(event.target.value)}>
+            <option value="ALL">All severities</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="WARNING">Warning</option>
+          </select>
+        </label>
+
+        <label className="field">
+          Status
+          <select value={status}
+            onChange={event => setStatus(event.target.value)}>
+            <option value="ALL">All statuses</option>
+            <option value="NEW">New</option>
+            <option value="ACKNOWLEDGED">Acknowledged</option>
+            <option value="RESOLVED">Resolved</option>
+          </select>
+        </label>
+
+        <label className="field">
+          From date (UTC)
+          <input
+            type="date"
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={event => {
+              const value = event.target.value
+              setFromDate(value)
+              if (value && toDate && value > toDate) {
+                setToDate(value)
+              }
+            }}
+          />
+        </label>
+
+        <label className="field">
+          To date (UTC)
+          <input
+            type="date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={event => {
+              const value = event.target.value
+              setToDate(value)
+              if (value && fromDate && value < fromDate) {
+                setFromDate(value)
+              }
+            }}
+          />
+        </label>
+
+      </div>
+
+      <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+        Showing {filteredNotifications.length} of {notifications.length} notifications
+      </p>
+
+      {filteredNotifications.length ? <div className="prediction-list" style={{ display: "grid", gap: 12, padding: "0 17px 17px" }}>{filteredNotifications.map(row => <details key={String(row.id)} style={{ border: "1px solid #dce5f0", borderRadius: 10, overflow: "hidden" }}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
         <div className="prediction-body"><pre>{JSON.stringify(row.evidence, null, 2)}</pre>
           {company.role !== 'VIEWER' && !row.resolved && <div className="inline-actions">
             {!row.acknowledged && <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', {}); data.refresh() }}>Acknowledge</Action>}
-            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>No monitoring alerts.</Empty>}
+            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>
+        <div style={{ textAlign: 'center', padding: '20px 10px' }}>
+          <strong style={{ fontSize: 16, color: '#334155' }}>
+            {notifications.length ? 'No matching notifications' : 'No notifications yet'}
+          </strong>
+          <p style={{ marginTop: 8, color: '#64748b' }}>
+            {notifications.length
+              ? 'Try another search or reset your filters.'
+              : 'New machine alerts will appear here.'}
+          </p>
+        </div>
+      </Empty>}
     </Panel>
   </Page>
 }
@@ -301,7 +688,26 @@ export function Reports({ company }: { company: Membership }) {
 
 export function Employees({ company }: { company: Membership }) {
   const [code, setCode] = useState('')
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+  const [roleFilter, setRoleFilter] = useState('ALL')
+  const [accessFilter, setAccessFilter] = useState('ALL')
   const list = useData<RecordRow[]>(company.role === 'ADMIN' ? '/employees' : '', company.id)
+  const members = list.data || []
+  const query = appliedSearch.trim().toLowerCase()
+
+  const filteredMembers = members.filter(row =>
+    (roleFilter === 'ALL' || row.role === roleFilter) &&
+    (
+      accessFilter === 'ALL' ||
+      (accessFilter === 'ACTIVE' && row.active === true) ||
+      (accessFilter === 'SUSPENDED' && row.active === false)
+    ) &&
+    (
+      String(row.name ?? '').toLowerCase().includes(query) ||
+      String(row.email ?? '').toLowerCase().includes(query)
+    )
+  )
   if (company.role !== 'ADMIN') return <Empty>Company administrator access is required.</Empty>
   return <Page title="Employees" description="Invite an employee by verified email and manage their company access.">
     <Panel title="Invite employee"><ActionForm label="Create invitation" submit={async fields => {
@@ -312,7 +718,71 @@ export function Employees({ company }: { company: Membership }) {
         <Action run={async () => { const url = new URL('/join', window.location.origin); url.searchParams.set('code', code); await navigator.clipboard.writeText(url.toString()) }}><Clipboard size={15} /> Copy invitation link</Action><code>{code}</code></div>}
     </Panel>
     <Panel title="Company members"><ErrorBox error={list.error} />
-      <Records rows={list.data || []} columns={[[ 'email','Email'],['role','Role'],['active','Access']]} actions={row =>
+    <form
+        className="filters"
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}
+        onSubmit={event => {
+          event.preventDefault()
+          setAppliedSearch(search)
+        }}
+      >
+        <label className="field" style={{ width: 320, maxWidth: '100%' }}>
+          Search employees
+          <input
+            type="search"
+            placeholder="Search by name or email..."
+            value={search}
+            onChange={event => {
+              setSearch(event.target.value)
+              if (!event.target.value.trim()) setAppliedSearch('')
+            }}
+          />
+        </label>
+        <label className="field">
+          Filter by role
+          <select
+            value={roleFilter}
+            onChange={event => setRoleFilter(event.target.value)}
+          >
+            <option value="ALL">All roles</option>
+            <option value="ADMIN">Administrator</option>
+            <option value="TECHNICIAN">Maintenance technician</option>
+            <option value="VIEWER">Viewer</option>
+          </select>
+        </label>
+
+        <label className="field">
+          Access status
+          <select
+            value={accessFilter}
+            onChange={event => setAccessFilter(event.target.value)}
+          >
+            <option value="ALL">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </select>
+        </label>
+
+        <button type="submit" className="button primary">
+          Search
+        </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => {
+            setSearch('')
+            setAppliedSearch('')
+            setRoleFilter('ALL')
+            setAccessFilter('ALL')
+          }}
+        >
+          Reset filters
+        </button>
+      </form>
+      <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
+        Showing {filteredMembers.length} of {members.length} employees
+      </p>
+      <Records rows={filteredMembers} columns={[[ 'email','Email'],['role','Role'],['active','Access']]} actions={row =>
         <Action destructive={row.active === true} run={async () => { await api('/employees/' + row.uid, company.id, 'PATCH', { active: !row.active }); list.refresh() }}>{row.active ? 'Suspend' : 'Restore'}</Action>} />
     </Panel>
   </Page>
@@ -339,12 +809,23 @@ export function Platform({ section }: { section: string }) {
   const definition = platformSections[section]
   const data = useData<RecordRow[]>(definition ? '/platform/' + definition.endpoint : '')
   const status = useData<{ database: number }>(section === 'status' ? '/platform/status' : '', undefined, 5000)
+  const [transferred, setTransferred] = useState(false)
   if (section === 'status') return <Page title="System status"><Panel title="Database readiness"><ErrorBox error={status.error} /><div className="callout"><Badge>{status.data?.database === 1 ? 'Online' : 'Awaiting connection'}</Badge></div></Panel></Page>
   if (!definition) return <Empty>Platform section unavailable.</Empty>
   return <Page title={definition.title} description="Platform administration and availability.">
     {section === 'devices' && <Panel title="Register platform hardware"><ActionForm label="Register device" submit={async fields => {
       await api('/platform/devices', undefined, 'POST', fields); data.refresh()
     }}><Field label="Hardware identifier" name="hardwareId" required /><Field label="Device label" name="label" required /></ActionForm></Panel>}
+    {section === 'devices' && <Panel title="Transfer physical hardware">
+      <p>Confirm authorization from both companies. The source administrator must disable the device and the destination must register a new physical device. Existing readings stay with the source company.</p>
+      <ActionForm label="Transfer hardware" submit={async fields => {
+        setTransferred(false)
+        if (!window.confirm('Transfer this hardware and revoke both existing pairing codes?')) return
+        await api('/platform/devices/transfer', undefined, 'POST', fields)
+        setTransferred(true)
+      }}><Field label="Disabled source device UUID" name="sourceDeviceId" required /><Field label="New destination device UUID" name="targetDeviceId" required /></ActionForm>
+      {transferred && <p role="status">Hardware transferred. The destination administrator can issue a fresh pairing code.</p>}
+    </Panel>}
     <Panel title={definition.title}><ErrorBox error={data.error} />
     <Records rows={data.data || []} columns={definition.columns} actions={section === 'companies' ? row =>
       <Action destructive={row.active === true} run={async () => { await api('/platform/companies/' + row.id, undefined, 'PATCH', { active: !row.active }); data.refresh() }}>{row.active ? 'Suspend company' : 'Activate company'}</Action>

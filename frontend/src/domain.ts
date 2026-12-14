@@ -45,6 +45,10 @@ export function machineStatus(machine: Machine, reading?: Reading, prediction?: 
   if (now - asUtc(lastSeen).getTime() > staleAfter) return 'Offline'
   const measurement = validReading?.measuredAt || machine.last_measurement
   if (!measurement || now - asUtc(measurement).getTime() > staleAfter) return 'Stale data'
-  if (prediction && asUtc(prediction.created_at).getTime() < mounted) return 'Uncalibrated'
+  if (validReading && metrics.some(metric =>
+    (metric.id !== 'sound' || prediction?.result.evidence[metric.field] !== undefined)
+    && value(validReading, metric) === undefined)) return 'Insufficient data'
+  if (prediction && (asUtc(prediction.created_at).getTime() < mounted ||
+      prediction.result.dataSource !== (machine.synthetic ? 'synthetic' : 'device'))) return 'Uncalibrated'
   return prediction?.result.condition || 'Uncalibrated'
 }

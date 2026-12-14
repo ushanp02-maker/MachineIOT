@@ -110,7 +110,10 @@ def submit_reading(payload, credential, interval):
         time.sleep(max(1, min(10, interval)))
 
 
-def publish(state, interval, scenario, target, rate, seed, calibrate_first, count):
+def publish(state, interval, scenario, target, rate, seed, calibrate_first, count, stop_file=None, ready_file=None):
+    def stopping():
+        return stop_file is not None and stop_file.exists()
+
     rng = generator(seed)
     devices = []
     for group in state["companies"]:
@@ -128,8 +131,10 @@ def publish(state, interval, scenario, target, rate, seed, calibrate_first, coun
                            token=token, company=group["id"])["id"]
             sessions[device["id"]] = session
     step = 0
-    while count == 0 or step < count:
+    while (count == 0 or step < count) and not stopping():
         for index, (group, device) in enumerate(devices):
+            if stopping():
+                return
             chosen = "healthy" if calibrate_first and step < 13 else scenario
             if not target and index > 0:
                 chosen = "healthy"
@@ -147,8 +152,12 @@ def publish(state, interval, scenario, target, rate, seed, calibrate_first, coun
                 call(endpoint + "/approve", {}, token=token, company=group["id"])
                 print(f"Baseline approved for {device['name']}", flush=True)
         step += 1
+        if step == 1 and ready_file is not None:
+            ready_file.touch()
         if count == 0 or step < count:
-            time.sleep(interval)
+            deadline = time.monotonic() + interval
+            while not stopping() and (remaining := deadline - time.monotonic()) > 0:
+                time.sleep(min(remaining, 0.25))
 
 
 def main():
@@ -161,13 +170,15 @@ def main():
     parser.add_argument("--rate", type=float, default=1)
     parser.add_argument("--seed", type=int, default=2107)
     parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--stop-file", type=Path, help="Finish the current request and stop when this file appears")
+    parser.add_argument("--ready-file", type=Path, help="Create a marker after the first telemetry cycle")
     parser.add_argument("--count", type=int, default=0, help="Stop after this many cycles; zero runs continuously")
     args = parser.parse_args()
     if args.action == "seed":
         provision(args.state)
     else:
         publish(json.loads(args.state.read_text()), args.interval, args.scenario, args.target, args.rate,
-                args.seed, args.calibrate, args.count)
+                args.seed, args.calibrate, args.count, args.stop_file, args.ready_file)
 
 
 if __name__ == "__main__":

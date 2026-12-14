@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">MachineIOT Simulator Controller</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#2559A2</item>
+        <item name="android:windowBackground">#F1F4F8</item>
+        <item name="android:statusBarColor">#172A46</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#F1F4F8</item>
+    </style>
+    <style name="SectionTitle">
+        <item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">#172A46</item><item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item><item name="android:layout_marginTop">16dp</item>
+    </style>
+    <style name="ControlSlider" parent="android:Widget.Material.Light.SeekBar">
+        <item name="android:layout_width">match_parent</item><item name="android:layout_height">56dp</item>
+        <item name="android:max">100</item>
+    </style>
+</resources>
