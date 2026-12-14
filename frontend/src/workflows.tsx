@@ -302,6 +302,8 @@ export function Notifications({ company }: { company: Membership }) {
   const [status, setStatus] = useState('ALL')
   const [search, setSearch] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
 
   const searchQuery = appliedSearch.trim().toLowerCase()
 
@@ -314,7 +316,25 @@ export function Notifications({ company }: { company: Membership }) {
         ? 'ACKNOWLEDGED'
         : 'NEW'
 
+    const rawDate = String(row.created_at ?? '')
+    const normalizedDate = rawDate.replace(' ', 'T')
+    const timestamp = Date.parse(
+      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalizedDate)
+        ? normalizedDate
+        : normalizedDate + 'Z'
+    )
+    const date = Number.isFinite(timestamp)
+      ? new Date(timestamp).toISOString().slice(0, 10)
+      : ''
+
+    const matchesDate = (!fromDate && !toDate) || (
+      Boolean(date) &&
+      (!fromDate || date >= fromDate) &&
+      (!toDate || date <= toDate)
+    )
+
     return (
+      matchesDate &&
       (severity === 'ALL' || row.severity === severity) &&
       (status === 'ALL' || rowStatus === status) &&
       String(row.kind ?? '').toLowerCase().includes(searchQuery)
@@ -382,6 +402,8 @@ export function Notifications({ company }: { company: Membership }) {
             setAppliedSearch('')
             setSeverity('ALL')
             setStatus('ALL')
+            setFromDate('')
+            setToDate('')
           }}
         >
           Reset filters
@@ -409,6 +431,38 @@ export function Notifications({ company }: { company: Membership }) {
             <option value="ACKNOWLEDGED">Acknowledged</option>
             <option value="RESOLVED">Resolved</option>
           </select>
+        </label>
+
+        <label className="field">
+          From date (UTC)
+          <input
+            type="date"
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={event => {
+              const value = event.target.value
+              setFromDate(value)
+              if (value && toDate && value > toDate) {
+                setToDate(value)
+              }
+            }}
+          />
+        </label>
+
+        <label className="field">
+          To date (UTC)
+          <input
+            type="date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={event => {
+              const value = event.target.value
+              setToDate(value)
+              if (value && fromDate && value < fromDate) {
+                setFromDate(value)
+              }
+            }}
+          />
         </label>
 
       </div>
