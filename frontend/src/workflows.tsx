@@ -235,6 +235,16 @@ export function Maintenance({ company, profile, section }: { company: Membership
           <button type="submit" className="button primary">
             Search
           </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setRecordSearch('')
+              setAppliedRecordSearch('')
+            }}
+          >
+            Reset filters
+          </button>
         </form>
 
         <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
