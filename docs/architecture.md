@@ -18,7 +18,6 @@ An assignment is an interval. The server derives the historical machine from the
 
 A baseline records healthy observations for an assigned device and operating mode. Review checks medians, percentiles, scale, and frequency statistics before activation. Reassignment requires a new baseline. Live analysis uses the latest approved baseline for the active assignment. Automatic operating-mode inference is future work.
 
-Health starts at 100 and subtracts per-sensor penalties for deviations over one standard deviation, persistent threshold breaches, and supported threshold forecasts. Each sensor contributes at most 45 points and a multivariate anomaly adds 10. Missing calibrated signals suppress the score. Temperature and vibration are required for calibration. Acoustic measurements are optional. Forecasts require 12 samples and at least 45 seconds of coverage, use rolling medians and linear regression, and require a positive slope, p-value at most 0.01, and R² of at least 0.65. Forecast intervals reflect slope uncertainty under regression assumptions and do not estimate equipment life.
 
 The reference deployment uses one backend worker. Device rate limits and alert deduplication are process-local. Horizontal deployment requires shared rate limiting and coordinated background workers. MySQL keeps raw telemetry for 90 days by default. The reports endpoint calculates seven-day aggregates. Offline condition uses a 30-second stale threshold by default.
 

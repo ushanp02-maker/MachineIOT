@@ -1,6 +1,6 @@
 # MachineIOT
 
-MachineIOT monitors industrial assets using independently measured temperature, vibration, and acoustic signals. Companies manage their own machines, detachable monitoring devices, calibrations, alerts, and maintenance work. The browser uses Firebase Authentication and subscribes to Firebase Realtime Database. Spring Boot authorizes tenant operations and archives telemetry in MySQL. FastAPI calculates experimental condition assessments and estimates time to configured thresholds.
+MachineIOT monitors industrial assets using independently measured temperature, vibration, and acoustic signals. Companies manage their own machines, detachable monitoring devices, calibrations, alerts, and maintenance work. The browser uses Firebase Authentication and subscribes to Firebase Realtime Database. Spring Boot authorizes tenant operations and archives telemetry in MySQL. FastAPI calculates experimental condition assessments and estimates experimental windows from combined deterioration patterns.
 
 ## Repository layout
 

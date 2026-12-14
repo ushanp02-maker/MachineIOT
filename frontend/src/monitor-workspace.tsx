@@ -32,7 +32,7 @@ function useSelectedMachine(company: string) {
 
 function MachinePicker({ selected }: { selected: ReturnType<typeof useSelectedMachine> }) {
   return <div className="inline-actions">
-    <label className="field">Machine<select value={selected.machine?.id || ''} onChange={event => selected.select(event.target.value)}>
+    <label className="field">Machine<select aria-label="Machine" value={selected.machine?.id || ''} onChange={event => selected.select(event.target.value)}>
       {selected.machines.length ? selected.machines.map(machine => <option key={machine.id} value={machine.id}>{machine.name}</option>)
         : <option value="">No machines available</option>}
     </select></label>
@@ -51,7 +51,7 @@ function Trend({ readings, baseline, selected, range, setSelected, setRange }: {
     <div className="chart-toolbar">
       <div className="tabs" aria-label="Sensor parameter">{metrics.map((entry, index) =>
         <button key={entry.id} className={selected === index ? 'active' : ''} aria-pressed={selected === index} onClick={() => setSelected(index)}>{entry.title}</button>)}</div>
-      <label className="field">Time range<select value={range} onChange={event => setRange(Number(event.target.value))}>
+      <label className="field">Time range<select aria-label="Time range" value={range} onChange={event => setRange(Number(event.target.value))}>
         {ranges.map((entry, index) => <option key={entry.label} value={index}>{entry.label}</option>)}
       </select></label>
     </div>
@@ -87,6 +87,7 @@ export function Dashboard({ company }: { company: Membership }) {
   const source = machine?.synthetic ? 'synthetic' : 'device'
   const prediction = predictions.data?.find(item => item.result.dataSource === source)
   const readings = merge(trend.history.data, latest?.machineId === machine?.id ? latest : undefined)
+    .filter(reading => reading.synthetic === Boolean(machine?.synthetic))
   const assigned = machine?.assigned_at
   const mounted = assigned ? new Date(/Z$|[+-]\d\d:\d\d$/.test(assigned) ? assigned : assigned + 'Z').getTime() : 0
   const sample = [...readings].reverse().find(item => item.deviceId === machine?.device_id && Date.parse(item.measuredAt) >= mounted)
