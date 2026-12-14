@@ -249,17 +249,32 @@ export function download(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 500)
 }
 
+export function RiskSummary({ risk }: { risk?: FaultRisk }) {
+  return <div className="risk-summary">
+    <strong>Experimental fault risk · {risk?.risk || 'Insufficient data'}</strong>
+    <p>{risk?.window ? `Potential fault window: ${risk.window.fromMinutes}–${risk.window.toMinutes} minutes` : 'No reliable fault window available.'}</p>
+    {risk?.window && risk.scenarioCoverage !== undefined && <small>{Math.round(risk.scenarioCoverage * 100)}% of model scenarios crossed their cumulative damage budget. This is model coverage.</small>}
+    {!!risk?.contributors?.length && <p>Contributing signals: {risk.contributors.map(key => metrics.find(metric => metric.field === key)?.title || key).join(', ')}</p>}
+  </div>
+}
+
 export function PredictionList({ predictions }: { predictions: Prediction[] }) {
-  return <Panel title="Recent predictions" subtitle="Experimental time-to-threshold estimates">
+  return <Panel title="Condition and forecast history" subtitle="Experimental degradation estimates">
     {!predictions.length ? <Empty>No predictions have been recorded.</Empty> :
       <div className="prediction-list">{predictions.map(p => <details key={p.id}><summary><span><strong>{p.name}</strong><small>{clock(p.created_at)} · {p.result.dataSource} · {p.result.modelVersion}</small></span><Badge>{p.result.condition}</Badge></summary>
-        <div className="prediction-body">{p.result.suspected.length > 0 && <p>{p.result.suspected.join(' · ')}</p>}
+        <div className="prediction-body"><RiskSummary risk={p.result.faultRisk} />
+          {p.result.suspected.length > 0 && <p>{p.result.suspected.join(' · ')}</p>}
           {p.result.actions.map(action => <p key={action}>{action}</p>)}
           {Object.entries(p.result.evidence).map(([key, detail]) => {
-            const evidence = detail as { available?: boolean; value?: number; deviation?: number; forecast?: { status: string; threshold: number; minutes?: number; slopeIntervalMinutes?: [number, number] } }
-            if (typeof detail !== 'object' || detail === null) return <p key={key}>Multivariate anomaly flagged by Isolation Forest.</p>
-            return <div key={key} className="evidence"><strong>{metrics.find(m => m.field === key)?.title || key}</strong><span>{evidence.available ? (evidence.value === undefined ? 'Available' : `${evidence.value} · ${evidence.deviation} baseline deviations`) : 'Unavailable'}</span>
-              {evidence.forecast && <span>{evidence.forecast.status}{evidence.forecast.minutes != null ? ' · ' + evidence.forecast.minutes + ' min' : ''}{evidence.forecast.slopeIntervalMinutes ? ' · slope interval ' + evidence.forecast.slopeIntervalMinutes.join('–') + ' min' : ''}</span>}</div>
+            if (detail === true) return <p key={key}>Joint anomaly flagged by Isolation Forest.</p>
+            if (typeof detail !== 'object' || detail === null) return null
+            const evidence = detail as { available?: boolean; deviation?: number; slope?: number; thresholdExceeded?: boolean; persistence?: number; scorePenalty?: number }
+            return <div key={key} className="evidence"><strong>{metrics.find(m => m.field === key)?.title || key}</strong>
+              <span>{evidence.available ? evidence.deviation === undefined ? 'Available' : `${evidence.deviation} baseline deviations` : 'Unavailable'}</span>
+              {evidence.slope != null && <span>Increasing {evidence.slope.toPrecision(3)} deviations/min</span>}
+              {evidence.persistence != null && <span>{Math.round(evidence.persistence * 100)}% of window elevated</span>}
+              {evidence.scorePenalty != null && <span>−{evidence.scorePenalty} points</span>}
+              {evidence.thresholdExceeded && <Badge>Warning</Badge>}</div>
           })}</div></details>)}</div>}
   </Panel>
 }
