@@ -2,29 +2,38 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { onAuthStateChanged, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth'
-import { Activity, ArrowRight, Bell, Building2, CalendarDays, ChevronDown, ChevronRight, CircleUserRound, ClipboardList, Cpu, FileBarChart2, Gauge, LayoutDashboard, LogOut, Menu, Radio, Settings as SettingsIcon, Shield, Users, Waves, Zap } from 'lucide-react'
+import { Activity, ArrowRight, Building2, ChevronRight, ClipboardList, Cpu, LayoutDashboard, Menu, Radio, Shield } from 'lucide-react'
 import { api, auth, emulator } from './api'
 import { type Membership, type Profile } from './domain'
 import { Action, ActionForm, Brand, Empty, ErrorBox, Field, Page, Panel, useData } from './ui'
-import { MachineDetail, MachineForm, Machines, Overview } from './monitor'
+import { MachineDetail, MachineForm, Machines } from './monitor'
 import { Calibration, Devices, Employees, Maintenance, Notifications, Platform, Predictions, Reports, Settings } from './workflows'
+import { Dashboard, History } from './monitor-workspace'
 import './style.css'
 
-const productNav = [
-  { label: 'MONITORING', links: [
-    { name:'Overview', to:'/overview', icon:LayoutDashboard }, { name:'Machines', to:'/machines', icon:Cpu },
-    { name:'IoT devices', to:'/devices', icon:Radio }, { name:'AI predictions', to:'/predictions', icon:Zap },
-    { name:'Calibration', to:'/calibration', icon:Waves },
-  ]},
-  { label: 'OPERATIONS', links: [
-    { name:'Maintenance tasks', to:'/maintenance', icon:ClipboardList }, { name:'Calendar', to:'/calendar', icon:CalendarDays },
-    { name:'Maintenance records', to:'/records', icon:FileBarChart2 }, { name:'Reports', to:'/reports', icon:Gauge },
-    { name:'Notifications', to:'/notifications', icon:Bell },
-  ]},
-  { label: 'ADMINISTRATION', links: [
-    { name:'Employees', to:'/employees', icon:Users, admin:true }, { name:'Settings', to:'/settings', icon:SettingsIcon },
-  ]},
+const productNav = [{ label: 'WORKSPACE', links: [
+  { name: 'Dashboard', to: '/overview', icon: LayoutDashboard },
+  { name: 'Machines & Devices', to: '/machines', icon: Cpu },
+  { name: 'Maintenance & History', to: '/maintenance', icon: ClipboardList },
+]}]
+
+const machineTabs = [
+  { name: 'Machines', to: '/machines' }, { name: 'Devices', to: '/devices' }, { name: 'Baseline learning', to: '/calibration' },
 ]
+const maintenanceTabs = [
+  { name: 'History', to: '/maintenance' }, { name: 'Tasks', to: '/maintenance/tasks' },
+  { name: 'Calendar', to: '/calendar' }, { name: 'Records', to: '/records' },
+  { name: 'Reports', to: '/reports' }, { name: 'Warnings', to: '/notifications' },
+]
+
+function WorkspaceArea({ kind, children }: { kind: 'machines' | 'maintenance'; children: React.ReactNode }) {
+  const tabs = kind === 'machines' ? machineTabs : maintenanceTabs
+  return <Page title={kind === 'machines' ? 'Machines & Devices' : 'Maintenance & History'}>
+    <nav className="workspace-tabs" aria-label="Page sections">{tabs.map(tab =>
+      <NavLink end={tab.to !== '/machines'} key={tab.to} to={tab.to}>{tab.name}</NavLink>)}</nav>
+    <div className="workspace-embedded">{children}</div>
+  </Page>
+}
 
 const platformNav = [{ label: 'PLATFORM', links: [
   { name:'Overview', to:'/platform/overview', icon:LayoutDashboard },
@@ -96,20 +105,31 @@ function Shell({ profile, company, select }: { profile: Profile; company?: Membe
   const platform = location.pathname.startsWith('/platform')
   const [mobile, setMobile] = useState(false)
   const groups = platform ? platformNav : productNav
-  const section = groups.flatMap(group => group.links).find(x => location.pathname === x.to || location.pathname.startsWith(x.to + '/'))?.name || 'Profile'
+  const path = location.pathname
+  const active = ['/devices', '/calibration'].includes(path) || path.startsWith('/machines') ? '/machines'
+    : maintenanceTabs.some(tab => path === tab.to) || path === '/predictions' ? '/maintenance' : path
+  const section = groups.flatMap(group => group.links).find(x => active === x.to)?.name || 'Account'
+
   return <div className="shell">
     {mobile && <button className="shade" aria-label="Close menu" onClick={() => setMobile(false)} />}
     <aside className={'sidebar ' + (mobile ? 'shown' : '')}><Link to={platform ? '/platform/overview' : '/overview'} className="sidebar-brand"><Brand /></Link>
-      <div className="workspace-switch"><div className="workspace-icon"><Building2 size={17} /></div><div><small>{platform ? 'System administration' : 'Company workspace'}</small>
-        {platform ? <strong>MachineIOT Platform</strong> : <select aria-label="Company workspace" value={company?.id} onChange={e => select(e.target.value)}>{profile.memberships.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div><ChevronDown size={14} /></div>
-      <nav>{groups.map(group => <div className="nav-group" key={group.label}><h2>{group.label}</h2>{group.links.filter(link => !('admin' in link) || company?.role === 'ADMIN').map(({ name, to, icon: Icon }) =>
-        <NavLink key={to} to={to} onClick={() => setMobile(false)}><Icon size={17} />{name}</NavLink>)}</div>)}</nav>
-      <div className="sidebar-bottom">{profile.platformAdmin && <Link to={platform ? '/overview' : '/platform/overview'}><Shield size={16} />{platform ? 'Company workspace' : 'Platform workspace'}</Link>}
-        <Link to="/profile"><CircleUserRound size={16} /> Profile</Link><button onClick={() => void signOut(auth)}><LogOut size={16} /> Sign out</button></div>
+      <nav>{groups.map(group => <div className="nav-group" key={group.label}><h2>{group.label}</h2>{group.links.map(({ name, to, icon: Icon }) =>
+        <Link key={to} className={active === to ? 'active' : undefined} aria-current={active === to ? 'page' : undefined} to={to} onClick={() => setMobile(false)}><Icon size={17} />{name}</Link>)}</div>)}</nav>
     </aside>
     <div className="workspace"><header className="topbar"><div className="crumb"><button className="icon-button mobile-menu" onClick={() => setMobile(true)} aria-label="Open menu"><Menu size={21} /></button><span>Workspace</span><ChevronRight size={14} /><strong>{section}</strong></div>
-      <div className="top-actions">{!platform && <Link to="/notifications" className="icon-button" aria-label="Notifications"><Bell size={19} /></Link>}
-        <Link to="/profile" className="avatar" aria-label="Profile">{profile.email.slice(0, 2).toUpperCase()}</Link></div></header><Outlet /></div>
+      <div className="top-actions">
+        {!platform && !!profile.memberships.length && <select aria-label="Company workspace" value={company?.id} onChange={event => select(event.target.value)}>
+          {profile.memberships.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+        </select>}
+        <details className="account-menu"><summary className="avatar" aria-label="Account menu">{profile.email.slice(0, 2).toUpperCase()}</summary>
+          <div><Link to="/profile" onClick={event => { const menu = event.currentTarget.closest("details"); if (menu) menu.open = false }}>Profile</Link>
+            {company && <Link to="/settings">Company settings</Link>}
+            {company?.role === 'ADMIN' && <Link to="/employees">Employees</Link>}
+            {profile.platformAdmin && <Link to={platform ? '/overview' : '/platform/overview'}>{platform ? 'Company workspace' : 'Platform workspace'}</Link>}
+            <button onClick={() => void signOut(auth)}>Sign out</button>
+          </div>
+        </details>
+      </div></header><Outlet /></div>
   </div>
 }
 
@@ -135,20 +155,21 @@ function Protected({ user }: { user: User }) {
   function select(id: string) { setActive(id); localStorage.setItem('machineiot-company', id); navigate('/overview') }
   return <Routes><Route element={<Shell profile={profile} company={company} select={select} />}>
     {company && <>
-      <Route path="/overview" element={<Overview key={company.id} company={company} />} />
-      <Route path="/machines" element={<Machines key={company.id} company={company} />} />
-      <Route path="/machines/new" element={<MachineForm company={company} save={id => navigate('/machines/' + id)} />} />
-      <Route path="/machines/:machine/edit" element={<MachineForm company={company} save={id => navigate('/machines/' + id)} />} />
-      <Route path="/machines/:machine" element={<MachineDetail key={company.id} company={company} archive={() => navigate('/machines')} />} />
-      <Route path="/machines/:machine/signals/:sensor" element={<MachineDetail key={company.id} company={company} archive={() => navigate('/machines')} />} />
-      <Route path="/devices" element={<Devices key={company.id} company={company} />} />
-      <Route path="/calibration" element={<Calibration key={company.id} company={company} />} />
-      <Route path="/predictions" element={<Predictions company={company} />} />
-      <Route path="/maintenance" element={<Maintenance key={company.id + '-tasks'} company={company} profile={profile} section="tasks" />} />
-      <Route path="/calendar" element={<Maintenance key={company.id + '-calendar'} company={company} profile={profile} section="calendar" />} />
-      <Route path="/records" element={<Maintenance key={company.id + '-records'} company={company} profile={profile} section="records" />} />
-      <Route path="/reports" element={<Reports company={company} />} />
-      <Route path="/notifications" element={<Notifications company={company} />} />
+      <Route path="/overview" element={<Dashboard key={company.id} company={company} />} />
+      <Route path="/machines" element={<WorkspaceArea kind="machines"><Machines key={company.id} company={company} /></WorkspaceArea>} />
+      <Route path="/machines/new" element={<WorkspaceArea kind="machines"><MachineForm company={company} save={id => navigate('/machines/' + id)} /></WorkspaceArea>} />
+      <Route path="/machines/:machine/edit" element={<WorkspaceArea kind="machines"><MachineForm company={company} save={id => navigate('/machines/' + id)} /></WorkspaceArea>} />
+      <Route path="/machines/:machine" element={<WorkspaceArea kind="machines"><MachineDetail key={company.id} company={company} archive={() => navigate('/machines')} /></WorkspaceArea>} />
+      <Route path="/machines/:machine/signals/:sensor" element={<WorkspaceArea kind="machines"><MachineDetail key={company.id} company={company} archive={() => navigate('/machines')} /></WorkspaceArea>} />
+      <Route path="/devices" element={<WorkspaceArea kind="machines"><Devices key={company.id} company={company} /></WorkspaceArea>} />
+      <Route path="/calibration" element={<WorkspaceArea kind="machines"><Calibration key={company.id} company={company} /></WorkspaceArea>} />
+      <Route path="/predictions" element={<WorkspaceArea kind="maintenance"><Predictions company={company} /></WorkspaceArea>} />
+      <Route path="/maintenance" element={<WorkspaceArea kind="maintenance"><History key={company.id} company={company} /></WorkspaceArea>} />
+      <Route path="/maintenance/tasks" element={<WorkspaceArea kind="maintenance"><Maintenance key={company.id + '-tasks'} company={company} profile={profile} section="tasks" /></WorkspaceArea>} />
+      <Route path="/calendar" element={<WorkspaceArea kind="maintenance"><Maintenance key={company.id + '-calendar'} company={company} profile={profile} section="calendar" /></WorkspaceArea>} />
+      <Route path="/records" element={<WorkspaceArea kind="maintenance"><Maintenance key={company.id + '-records'} company={company} profile={profile} section="records" /></WorkspaceArea>} />
+      <Route path="/reports" element={<WorkspaceArea kind="maintenance"><Reports company={company} /></WorkspaceArea>} />
+      <Route path="/notifications" element={<WorkspaceArea kind="maintenance"><Notifications company={company} /></WorkspaceArea>} />
       <Route path="/employees" element={<Employees key={company.id} company={company} />} />
       <Route path="/settings" element={<Settings key={company.id} company={company} reload={account.refresh} />} />
     </>}
