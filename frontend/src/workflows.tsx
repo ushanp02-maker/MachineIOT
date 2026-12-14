@@ -98,10 +98,12 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const [appliedRecordSearch, setAppliedRecordSearch] = useState('')
   const [taskSearch, setTaskSearch] = useState('')
   const [appliedTaskSearch, setAppliedTaskSearch] = useState('')
+  const [priorityFilter, setPriorityFilter] = useState('ALL')
 
   const taskQuery = appliedTaskSearch.trim().toLowerCase()
 
   const filteredTasks = items.filter(row =>
+    (priorityFilter === 'ALL' || row.priority === priorityFilter) &&
     [row.title, row.machine_name].some(value =>
       String(value ?? '').toLowerCase().includes(taskQuery)
     )
@@ -155,6 +157,20 @@ export function Maintenance({ company, profile, section }: { company: Membership
                 if (!event.target.value.trim()) setAppliedTaskSearch('')
               }}
             />
+          </label>
+
+          <label className="field">
+            Filter by priority
+            <select
+              value={priorityFilter}
+              onChange={event => setPriorityFilter(event.target.value)}
+            >
+              <option value="ALL">All priorities</option>
+              <option value="LOW">Low</option>
+              <option value="NORMAL">Normal</option>
+              <option value="HIGH">High</option>
+              <option value="URGENT">Urgent</option>
+            </select>
           </label>
 
           <button type="submit" className="button primary">
