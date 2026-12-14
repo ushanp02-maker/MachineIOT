@@ -264,7 +264,7 @@ export function Notifications({ company }: { company: Membership }) {
         Showing {filteredNotifications.length} of {notifications.length} notifications
       </p>
 
-      {filteredNotifications.length ? <div className="prediction-list">{filteredNotifications.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
+      {filteredNotifications.length ? <div className="prediction-list" style={{ display: "grid", gap: 12, padding: "0 17px 17px" }}>{filteredNotifications.map(row => <details key={String(row.id)} style={{ border: "1px solid #dce5f0", borderRadius: 10, overflow: "hidden" }}><summary><span><strong>{String(row.kind)}</strong><small>{String(row.created_at)} · {row.resolved ? 'Resolved' : row.acknowledged ? 'Acknowledged' : 'New'}</small></span><Badge>{String(row.severity)}</Badge></summary>
         <div className="prediction-body"><pre>{JSON.stringify(row.evidence, null, 2)}</pre>
           {company.role !== 'VIEWER' && !row.resolved && <div className="inline-actions">
             {!row.acknowledged && <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', {}); data.refresh() }}>Acknowledge</Action>}
