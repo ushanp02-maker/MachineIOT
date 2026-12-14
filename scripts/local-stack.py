@@ -604,7 +604,10 @@ def start_stack(project):
         if not session.get("mysql") and session["stop_mysql"]:
             session["mysql"] = mysql_container(docker, all_states=True)
             save(ACTIVE, session)
-        stop_stack(session)
+        try:
+            stop_stack(session)
+        except (StackError, OSError) as shutdown_error:
+            say(f"Automatic shutdown stopped safely: {shutdown_error}")
         raise
     return session
 
@@ -750,7 +753,14 @@ def supervise(directory, name, cwd, args):
         try:
             options = {"start_new_session": True}
             if WINDOWS:
-                windows_job()
+                try:
+                    windows_job()
+                except OSError:
+                    # Nested jobs can be denied by Windows Terminal or managed desktop tooling.
+                    # The lock, stop marker and private child console still track the owned service.
+                    say("Windows Job containment unavailable; using private console supervision.")
+                    with log.open("a", encoding="utf-8") as handle:
+                        handle.write("Windows Job containment unavailable; worker will stop its private child console.\n")
                 startup = sp.STARTUPINFO()
                 startup.dwFlags |= sp.STARTF_USESHOWWINDOW
                 startup.wShowWindow = 0  # SW_HIDE
