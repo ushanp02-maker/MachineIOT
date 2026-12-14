@@ -1,3 +1,4 @@
+import { matchesNotificationDate } from './notificationDate'
 import { ReportDatePicker } from './ReportDatePicker'
 import { downloadPdf } from './pdfExport'
 import { useState } from 'react'
@@ -363,21 +364,8 @@ export function Notifications({ company }: { company: Membership }) {
         ? 'ACKNOWLEDGED'
         : 'NEW'
 
-    const rawDate = String(row.created_at ?? '')
-    const normalizedDate = rawDate.replace(' ', 'T')
-    const timestamp = Date.parse(
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalizedDate)
-        ? normalizedDate
-        : normalizedDate + 'Z'
-    )
-    const date = Number.isFinite(timestamp)
-      ? new Date(timestamp).toISOString().slice(0, 10)
-      : ''
-
-    const matchesDate = (!fromDate && !toDate) || (
-      Boolean(date) &&
-      (!fromDate || date >= fromDate) &&
-      (!toDate || date <= toDate)
+    const matchesDate = matchesNotificationDate(
+      row.created_at, fromDate, toDate
     )
 
     return (
