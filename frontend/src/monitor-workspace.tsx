@@ -137,3 +137,34 @@ export function Dashboard({ company }: { company: Membership }) {
     </>}
   </Page>
 }
+
+export function History({ company }: { company: Membership }) {
+  const picker = useSelectedMachine(company.id)
+  const machine = picker.machine
+  const trend = useTrend(company.id, machine?.id || '', 3)
+  const predictions = useData<Prediction[]>(machine ? '/predictions?machine=' + machine.id : '', company.id)
+  const records = useData<RecordRow[]>(machine ? '/records?machine=' + machine.id : '', company.id)
+  const readings = trend.history.data || []
+  const columns = [[ 'title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] as [string, string][]
+  return <>
+    <div className="chart-toolbar history-controls">
+      <MachinePicker selected={picker} />
+      <button className="button secondary" disabled={!machine} onClick={() => download('machine-history.json', { machine: machine?.name, readings, predictions: predictions.data, maintenance: records.data })}>Export selected history</button>
+    </div>
+    <ErrorBox error={picker.error || trend.history.error || predictions.error || records.error} />
+    {machine && <>
+      <Trend {...trend} readings={readings} />
+      <Panel title="Historical readings" subtitle="Latest displayed measurement in each time bucket">
+        <Records rows={readings.slice(-15).reverse().map(reading => ({
+          id: reading.eventId, time_at: reading.measuredAt,
+          temperature: value(reading, metrics[0]) ?? 'Unavailable',
+          vibration: value(reading, metrics[1]) ?? 'Unavailable',
+          acoustic: value(reading, metrics[2]) ?? 'Unavailable',
+          source: reading.synthetic ? 'Synthetic' : 'Physical',
+        }))} columns={[[ 'time_at','Measured'],['temperature','Temperature (°C)'],['vibration','Vibration (m/s² RMS)'],['acoustic','Acoustic (relative RMS)'],['source','Source']]} />
+      </Panel>
+      <PredictionList predictions={predictions.data || []} />
+      <Panel title="Completed maintenance"><Records rows={records.data || []} columns={columns} /></Panel>
+    </>}
+  </>
+}
