@@ -61,6 +61,14 @@ The launcher checks that the export contains the Firebase accounts referenced by
 
 If shutdown times out, leave the emulators and Docker Desktop running and retry `stop.bat`. If Firebase was forcibly terminated or its export failed, the launcher retains the previous snapshot and blocks an automatic restart. Restore a verified Auth and Realtime Database export from the same MySQL volume before restarting. If you need to recover a stopped run manually, first confirm all its managed processes are stopped and back up the MySQL volume and the local export directories. Keep any earlier `.firebase/` directory separately, place the verified replacement export at `.firebase/`, and move `.machineiot/active.json` and `.machineiot/firebase.json` to a separate backup directory so the launcher can validate and adopt the restored export. Recovery can restore only data present in the matching backup.
 
+### Recover one-click startup safely
+
+Keep the Windows start terminal open while the stack runs. Read service logs in `logs/` if readiness fails. Use `stop.bat` from another window. Shutdown stops publishers, requests a fresh staged Firebase export, then lets Firebase shut down. A validated snapshot becomes the next startup reference. MySQL's volume and previous snapshot files remain available.
+
+If a crash left a stale `.machineiot/active.json`, try `stop.bat` first. If no MachineIOT worker or service port remains active, restore the original Docker context and start the **existing** MySQL container if needed. Run `stop.bat -Recover` only after reviewing the last run’s logs. Recovery checks the container and volume identity and the Firebase account UIDs referenced by MySQL before archiving stale launcher state. It will refuse if those checks fail. A recovered snapshot may predate the failed run.
+
+If a Firebase export is older than MySQL, find the newest complete matching export, including the original Firebase Authentication account UIDs. Keep an offline copy of both data sets and do not recreate accounts or remove the MySQL volume. Have the operator restore the matching export in an isolated copy first, then use that verified pair for the project. MySQL remains the source for archived telemetry and historical records.
+
 ### Demo companies
 
 Demo mode requires `DEMO_ENABLED=true` in `.env`. It seeds Forge Industries and Harbor Works only when neither the saved demo state nor existing demo accounts or companies are present. The first seeded run collects nominal calibration samples before starting deterioration of the first device. Later launches reuse the saved device assignments and published calibration records. If the first calibration was interrupted, check its state in the UI before running calibration again.
@@ -74,6 +82,14 @@ For an emulator platform administrator, first create a verified Firebase identit
 ## Provision a physical ESP32
 
 Flash the monitoring firmware once, then configure the board through **IoT devices → Manage → Configure ESP32 via USB** in desktop Chrome or Edge. The laptop can remain on its current Wi-Fi or phone hotspot, and the USB cable can stay connected for power while telemetry travels over Wi-Fi. The ESP32's temporary hotspot remains a fallback. See the [USB commissioning guide](docs/hardware.md#configure-through-usb-recommended).
+
+## Three-page workspace
+
+- **Dashboard** shows the selected machine’s current condition, available sensor values, learned normal band, recent warnings, and experimental fault-risk assessment.
+- **Machines & Devices** groups machine registration, assignment, USB commissioning and baseline learning.
+- **Maintenance & History** groups historical trends, conditions and forecasts, maintenance tasks and records, warnings, and reporting. Company and account settings are in the header.
+
+See the [AI methodology and physical demonstration](docs/ai-methodology.md).
 
 ## Independent machine simulator
 
@@ -100,6 +116,6 @@ $env:RUN_OFFLINE_TEST = '1'
 .\.venv\Scripts\python.exe ai-service/train.py --output .local-models
 ```
 
-Leave `RUN_RTDB_TEST` unset for archive-polling verification. The integration tests create disposable tenants in the running demo database. The training script emits a grouped held-out evaluation with precision, recall, F1, a confusion matrix, and time-to-threshold absolute error using synthetic experiments. The fitted classifier is an offline artifact. The reference run is recorded in [synthetic model metadata](ai-service/model-metadata.synthetic.json). The live workflow uses measured features, thresholds, baseline statistics, and Isolation Forest. It never consumes scenario labels.
+Leave `RUN_RTDB_TEST` unset for archive-polling verification. The API tests create disposable tenants in the test stack. For fast calibration integration tests, set `BASELINE_MIN_SECONDS=0` in both test services before starting them. Production and normal demo startup use the default 55-second learning duration. See the [experimental model evaluation](docs/ai-methodology.md#synthetic-evaluation).
 
 See [architecture](docs/architecture.md), [API and units](docs/api.md), [hardware commissioning](docs/hardware.md), and [production deployment](docs/deployment.md).

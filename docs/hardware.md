@@ -7,11 +7,13 @@ Disconnect power before wiring. Connect all sensor grounds to ESP32 ground.
 | Component | Connections | First setup |
 | --- | --- | --- |
 | Setup button | Momentary normally-open button between GPIO 13 and GND. The firmware enables the internal pull-up. | Leave released at power-on. |
-| MPU6050 GY-521 | 3.3 V, GND, SDA GPIO 21, SCL GPIO 22 | Enabled by default. |
+| MPU6050 / MPU6500 | 3.3 V, GND, SDA GPIO 21, SCL GPIO 22, AD0 to GND for 0x68 | Enabled by default. |
 | DS18B20 | 3.3 V, GND, DATA GPIO 4, external 4.7 kΩ pull-up from DATA to 3.3 V | Leave disabled until the pull-up is fitted. |
 | INMP441 | 3.3 V, GND, SCK GPIO 26, WS GPIO 25, SD GPIO 33, L/R GND | Leave disabled until connected. |
 
 Use a suitable regulated supply. Battery level is unavailable because this firmware does not measure battery voltage. Mount the MPU6050 firmly and place the temperature probe in reliable contact with the machine surface.
+
+The firmware probes I²C addresses `0x68` and `0x69` at 100 kHz. Serial Monitor reports the detected address and chip ID. WHO_AM_I `0x68` selects MPU6050 and `0x70` selects MPU6500. Both use ±2 g at 16,384 counts/g, a 250 Hz output rate, and approximately 94 Hz (6050) or 92 Hz (6500) accelerometer filtering. An unsupported identity or failed sample stays unavailable. Upload without enabling an erase-all-flash option so the board retains its NVS settings.
 
 ## Build and upload once
 
