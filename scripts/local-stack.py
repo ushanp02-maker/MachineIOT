@@ -336,12 +336,20 @@ def snapshot_users(folder, project):
         raise StackError("The Firebase export is incomplete, unreadable, or for a different project.") from error
 
 
+def snapshot_folder(record):
+    run = record.get("run", "")
+    name = record.get("snapshot", "firebase-export")
+    if not re.fullmatch(r"[0-9a-f]{32}", run) or name not in ("firebase-export", "firebase-export-explicit"):
+        raise StackError("Invalid Firebase snapshot reference.")
+    return STATE / "runs" / run / name
+
+
 def imported_snapshot(session, uids, populated):
     if SNAPSHOT.exists():
         record = load(SNAPSHOT)
         if any(record[key] != session[key] for key in ("project", "volume", "endpoint")):
             raise StackError("The saved Firebase data belongs to a different project or MySQL volume.")
-        folder = STATE / "runs" / record["run"] / "firebase-export"
+        folder = snapshot_folder(record)
     elif (ROOT / ".firebase").exists():
         folder = ROOT / ".firebase"
     elif populated or DEMO_STATE.exists():
@@ -427,6 +435,56 @@ def stop_worker(session, name, timeout):
     return result.is_file() and load(result)["clean"]
 
 
+def validated_snapshot(session, uids, name):
+    record = {key: session[key] for key in ("project", "volume", "endpoint", "run")}
+    record["snapshot"] = name
+    folder = snapshot_folder(record)
+    try:
+        if not uids.issubset(snapshot_users(folder, session["project"])):
+            return None
+        if SNAPSHOT.exists():
+            previous = snapshot_folder(load(SNAPSHOT))
+        else:
+            previous = ROOT / ".firebase"
+        if previous.exists() and database_export_files(previous) and not database_export_files(folder):
+            return None
+    except (StackError, ValueError, KeyError, OSError):
+        return None
+    return record
+
+
+def database_export_files(folder):
+    metadata = load(folder / "firebase-export-metadata.json")
+    database = (folder / metadata["database"]["path"]).resolve()
+    if not database.is_relative_to(folder.resolve()):
+        raise StackError("Invalid Firebase database export path.")
+    return list(database.glob("*.json"))
+
+
+def stage_firebase_snapshot(session, uids):
+    name = "firebase-export-explicit"
+    if (record := validated_snapshot(session, uids, name)) is not None:
+        # A retry while Firebase is still live must export current state, not promote this copy.
+        if not running(service_dir(session, "firebase")):
+            return record
+    if not running(service_dir(session, "firebase")):
+        return validated_snapshot(session, uids, "firebase-export")
+    folder = run_dir(session) / name
+    if folder.exists():
+        folder.rename(run_dir(session) / ("firebase-export-attempt-" + uuid4().hex))
+    try:
+        say("Exporting Firebase into a new staging directory before stopping the emulator.")
+        result = command([executable("node"), firebase_cli(), "emulators:export", folder,
+                          "--project", session["project"], "--non-interactive"],
+                         cwd=service_dir(session, "firebase"), timeout=150, check=False)
+        write_log(LOGS / "firebase-export.log", result.stdout.splitlines(keepends=True))
+        if result.returncode == 0:
+            return validated_snapshot(session, uids, name)
+    except (StackError, OSError):
+        say("Live export unavailable. Trying Firebase’s graceful export on exit.")
+    return None
+
+
 def stop_stack(session):
     container = session.get("mysql")
     docker = None
@@ -438,18 +496,19 @@ def stop_stack(session):
         stop_worker(session, name, timeout=90 if name == "demo" else 45)
     directory = service_dir(session, "firebase")
     if directory.is_dir():
-        clean = stop_worker(session, "firebase", timeout=180)
-        if clean and session.get("import_verified"):
-            folder = run_dir(session) / "firebase-export"
+        if session.get("import_verified"):
             uids, _ = mysql_users(docker)
-            if not uids.issubset(snapshot_users(folder, session["project"])):
-                raise StackError("The final Firebase export is missing accounts referenced by MySQL. "
-                                 "The previous snapshot and MySQL were preserved.")
-            save(SNAPSHOT, {key: session[key] for key in ("project", "volume", "endpoint", "run")})
+            record = stage_firebase_snapshot(session, uids)
+            clean = stop_worker(session, "firebase", timeout=180)
+            if record is None and clean:
+                record = validated_snapshot(session, uids, "firebase-export")
+            if record is None:
+                raise StackError("Firebase export could not be validated. MySQL and the last verified snapshot are preserved. "
+                                 "See the recovery instructions before restarting.")
+            save(SNAPSHOT, record)
             say("Saved Firebase Authentication and Realtime Database data.")
-        elif session.get("import_verified"):
-            raise StackError("Firebase did not complete its export. The previous snapshot and MySQL were preserved. "
-                             "See README.md for recovery.")
+        else:
+            stop_worker(session, "firebase", timeout=180)
     if container and session.get("stop_mysql", True):
         say("Stopping the MachineIOT MySQL container.")
         command([docker, "stop", "--time", "30", container], timeout=60)
@@ -540,8 +599,6 @@ def start_stack(project):
         say("Starting the React frontend on port 5173.")
         frontend = launch(session, "frontend", [node, "node_modules/vite/bin/vite.js"], ROOT / "frontend")
         wait_for("React and its API proxy", frontend_ready, 60, frontend)
-        session["stop_mysql"] = True
-        save(ACTIVE, session)
     except (Exception, KeyboardInterrupt):
         say("Startup did not finish. Stopping the services started by this run.")
         if not session.get("mysql") and session["stop_mysql"]:
