@@ -731,6 +731,18 @@ export function Employees({ company }: { company: Membership }) {
         <button type="submit" className="button primary">
           Search
         </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => {
+            setSearch('')
+            setAppliedSearch('')
+            setRoleFilter('ALL')
+            setAccessFilter('ALL')
+          }}
+        >
+          Reset filters
+        </button>
       </form>
       <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
         Showing {filteredMembers.length} of {members.length} employees
