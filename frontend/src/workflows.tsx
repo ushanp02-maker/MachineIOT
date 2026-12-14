@@ -191,6 +191,18 @@ export function Maintenance({ company, profile, section }: { company: Membership
           <button type="submit" className="button primary">
             Search
           </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setTaskSearch('')
+              setAppliedTaskSearch('')
+              setPriorityFilter('ALL')
+              setTaskStatusFilter('ALL')
+            }}
+          >
+            Reset filters
+          </button>
         </form>
 
         <p style={{ padding: '0 18px 12px', fontSize: 13 }}>
