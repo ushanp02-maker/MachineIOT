@@ -476,12 +476,18 @@ export function Employees({ company }: { company: Membership }) {
   const [search, setSearch] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL')
+  const [accessFilter, setAccessFilter] = useState('ALL')
   const list = useData<RecordRow[]>(company.role === 'ADMIN' ? '/employees' : '', company.id)
   const members = list.data || []
   const query = appliedSearch.trim().toLowerCase()
 
   const filteredMembers = members.filter(row =>
     (roleFilter === 'ALL' || row.role === roleFilter) &&
+    (
+      accessFilter === 'ALL' ||
+      (accessFilter === 'ACTIVE' && row.active === true) ||
+      (accessFilter === 'SUSPENDED' && row.active === false)
+    ) &&
     (
       String(row.name ?? '').toLowerCase().includes(query) ||
       String(row.email ?? '').toLowerCase().includes(query)
@@ -527,6 +533,18 @@ export function Employees({ company }: { company: Membership }) {
             <option value="ADMIN">Administrator</option>
             <option value="TECHNICIAN">Maintenance technician</option>
             <option value="VIEWER">Viewer</option>
+          </select>
+        </label>
+
+        <label className="field">
+          Access status
+          <select
+            value={accessFilter}
+            onChange={event => setAccessFilter(event.target.value)}
+          >
+            <option value="ALL">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
           </select>
         </label>
 
