@@ -1,3 +1,4 @@
+import { ReportCoverage } from './ReportCoveragePanel'
 import { matchesNotificationDate } from './notificationDate'
 import { ReportDatePicker } from './ReportDatePicker'
 import { downloadPdf } from './pdfExport'
@@ -666,6 +667,14 @@ export function Reports({ company }: { company: Membership }) {
       </details>}>
 
       <ErrorBox error={report.error} />
+
+      {!report.loading && !report.error && report.data && (
+        <ReportCoverage
+          rows={rows}
+          from={period.from}
+          to={period.to}
+        />
+      )}
 
       {report.loading ? <p>Loading report...</p>
         : !report.error && !hasData
