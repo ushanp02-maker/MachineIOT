@@ -221,6 +221,18 @@ export function Notifications({ company }: { company: Membership }) {
         <button type="submit" className="button primary">
           Search
         </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => {
+            setSearch('')
+            setAppliedSearch('')
+            setSeverity('ALL')
+            setStatus('ALL')
+          }}
+        >
+          Reset filters
+        </button>
       </form>
       <div className="filters"
         style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
