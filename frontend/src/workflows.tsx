@@ -62,7 +62,7 @@ export function Calibration({ company }: { company: Membership }) {
   const [params, setParams] = useSearchParams()
   const machine = params.get('machine') || ''
   const sessions = useData<RecordRow[]>(machine ? '/machines/' + machine + '/calibrations' : '', company.id, 15000)
-  return <Page title="Calibration" description="Collect healthy samples, review machine-specific statistics, and approve a baseline.">
+  return <Page title="Baseline learning" description="Collect normal measurements, review the machine’s baseline, and approve it before monitoring.">
     <Panel title="Calibration sessions">
       <div className="filters"><label className="field">Machine<select value={machine} onChange={event => setParams(event.target.value ? { machine: event.target.value } : {})}><option value="">Select a machine</option>{assets.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label></div>
       <ErrorBox error={sessions.error || assets.error} />
@@ -70,8 +70,19 @@ export function Calibration({ company }: { company: Membership }) {
         await api('/machines/' + machine + '/calibrations', company.id, 'POST', fields)
         sessions.refresh()
       }}><Field label="Operating mode" name="mode" initial="Normal operating load" required /></ActionForm>}
-      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}</small></span><Badge>{String(row.status)}</Badge></summary>
+      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}</small></span><Badge>{row.status === 'COLLECTING' ? 'Learning baseline' : row.status === 'APPROVED' ? 'Baseline ready' : String(row.status)}</Badge></summary>
         <div className="prediction-body">
+          {row.progress != null && <div className="learning-progress">
+            {Object.entries(row.progress as Record<string, { count: number; seconds: number }>).map(([metric, progress]) => {
+              const minimum = Number(row.minimumSamples)
+              const duration = Number(row.minimumSeconds)
+              const percent = Math.min(100, 100 * Math.min(progress.count / minimum, duration ? progress.seconds / duration : 1))
+              return <label key={metric}>{({ temperatureC: 'Temperature', vibrationRms: 'Vibration', soundRms: 'Acoustic' } as Record<string, string>)[metric]}
+                <progress value={percent} max={100} />
+                <small>{progress.count}/{minimum} samples · {progress.seconds}/{duration}s</small>
+              </label>
+            })}
+          </div>}
           {row.statistics != null && <Records rows={Object.entries((row.statistics as { profiles: Record<string, RecordRow> }).profiles).map(([metric, profile]) => ({ metric, ...profile }))} columns={[[ 'metric','Metric'],['count','Samples'],['mean','Mean'],['std','Standard deviation'],['median','Median'],['p05','P05'],['p95','P95'],['upper','Upper bound']]} />}
           {company.role === 'ADMIN' && ['COLLECTING','REVIEW'].includes(String(row.status)) && <div className="inline-actions">
             <Action run={async () => {
