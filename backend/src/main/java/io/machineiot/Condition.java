@@ -51,6 +51,49 @@ class Condition {
             """, company, machine));
     }
 
+    private Optional<Map<String, Object>> baseline(String company, String machine, boolean synthetic, String mode) {
+        return sql.queryForList("""
+            SELECT b.id,b.mode,b.created_at,b.statistics,s.device_id
+            FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id AND s.company_id=b.company_id AND s.machine_id=b.machine_id
+            JOIN devices learned ON learned.id=s.device_id AND learned.company_id=s.company_id
+            WHERE b.company_id=? AND b.machine_id=? AND learned.synthetic=?
+            AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
+            """, company, machine, synthetic, mode, mode).stream().findFirst();
+    }
+
+    @GetMapping("/machines/{machine}/baseline")
+    Object baselineSummary(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                           @PathVariable String machine) {
+        data.member(token, company);
+        var row = data.one("""
+            SELECT m.details,a.device_id,d.synthetic FROM machines m
+            LEFT JOIN device_assignments a ON a.company_id=m.company_id AND a.machine_id=m.id AND a.ended_at IS NULL
+            LEFT JOIN devices d ON d.company_id=m.company_id AND d.id=a.device_id
+            WHERE m.company_id=? AND m.id=? AND NOT m.archived
+            """, company, machine);
+        var mode = data.parse(row.get("details")).getOrDefault("baselineMode", "").toString();
+        var learned = baseline(company, machine, enabled(row.get("synthetic")), mode);
+        boolean learning = !sql.queryForList("""
+            SELECT id FROM calibration_sessions WHERE company_id=? AND machine_id=? AND status='COLLECTING'
+            """, company, machine).isEmpty();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("state", learning ? "Learning baseline" : learned.isPresent() ? "Baseline ready" : "Not calibrated");
+        learned.ifPresent(value -> {
+            var maintenance = sql.queryForList("""
+                SELECT r.id FROM maintenance_records r JOIN maintenance_tasks t ON t.company_id=r.company_id AND t.id=r.task_id
+                WHERE r.company_id=? AND t.machine_id=? AND r.created_at>? LIMIT 1
+                """, company, machine, value.get("created_at"));
+            if (!learning && (!maintenance.isEmpty() || (row.get("device_id") != null &&
+                    !Objects.equals(row.get("device_id"), value.get("device_id"))))) {
+                result.put("state", "Recalibration required");
+            }
+            result.put("mode", value.get("mode"));
+            result.put("completedAt", value.get("created_at"));
+            result.put("statistics", data.parse(value.get("statistics")));
+        });
+        return result;
+    }
+
     @PostMapping("/machines/{machine}/calibrations")
     @Transactional
     Map<String,String> start(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
@@ -159,12 +202,8 @@ class Condition {
         var details = data.parse(config.get("details"));
         body.put("thresholds", details.getOrDefault("thresholds", Map.of()));
         String mode = details.getOrDefault("baselineMode", "").toString();
-        sql.queryForList("""
-            SELECT b.statistics FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id
-            WHERE b.company_id=? AND b.machine_id=? AND s.device_id=? AND s.started_at>=?
-            AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
-            """, company, machine, device, config.get("started_at"), mode, mode)
-                .stream().findFirst().ifPresent(row -> body.put("baseline", data.parse(row.get("statistics"))));
+        baseline(company, machine, enabled(config.get("synthetic")), mode)
+                .ifPresent(row -> body.put("baseline", data.parse(row.get("statistics"))));
         Map<?,?> result = call("/analyze", body);
         String prediction = id();
         sql.update("INSERT INTO predictions(id,company_id,machine_id,result) VALUES (?,?,?,?)",
