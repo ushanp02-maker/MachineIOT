@@ -776,21 +776,69 @@ def supervise(directory, name, cwd, args):
             raise
 
 
+def recover_stale_state(session):
+    if any(running(service_dir(session, name)) for name in SERVICES):
+        raise StackError("A MachineIOT worker is still active. Use normal shutdown.")
+    for port in (9099, 9000, 8100, 8086, 5173):
+        available_port(port)
+    docker, endpoint = docker_engine(launch=False)
+    container = mysql_container(docker, all_states=True)
+    if not container or container != session.get("mysql") or endpoint != session.get("endpoint"):
+        raise StackError("Cannot verify the MySQL data associated with this stale run.")
+    if not mysql_container(docker):
+        raise StackError("Start the existing MySQL container before recovery so its data can be verified.")
+    volume = mysql_volume(docker, container)
+    volume["server"] = mysql_query(docker, "SELECT @@server_uuid")[0]
+    if volume != session.get("volume"):
+        raise StackError("The current MySQL volume does not match the stale run.")
+    uids, populated = mysql_users(docker)
+    record = stage_firebase_snapshot(session, uids)
+    if record is not None:
+        save(SNAPSHOT, record)
+    else:
+        if not populated and not uids:
+            imported_snapshot(session, uids, False)
+        else:
+            imported_snapshot(session, uids, True)
+    destination = run_dir(session) / ("recovered-active-" + uuid4().hex + ".json")
+    ACTIVE.rename(destination)
+    say("Archived stale launcher state. Existing MySQL and Firebase exports were preserved. Run start.bat.")
+
+
+def keep_manager_visible(session):
+    if not WINDOWS:
+        return
+    say("Keep this window open while using MachineIOT. Run stop.bat from another window for graceful shutdown.")
+    try:
+        while ACTIVE.exists() and load(ACTIVE).get("run") == session["run"]:
+            failed = [name for name in SERVICES[1:] if not running(service_dir(session, name))]
+            if failed:
+                raise StackError("Managed service exited: " + ", ".join(failed) + ". Check logs and run stop.bat.")
+            time.sleep(2)
+    except KeyboardInterrupt:
+        with lock(STATE / "manager.lock"):
+            if ACTIVE.exists() and load(ACTIVE).get("run") == session["run"]:
+                stop_stack(load(ACTIVE))
+
+
 def main(action):
-    if action not in ("start", "demo", "stop"):
+    if action not in ("start", "demo", "stop", "recover"):
         raise StackError("Choose start, demo, or stop.")
     STATE.mkdir(exist_ok=True)
     LOGS.mkdir(exist_ok=True)
     with lock(STATE / "manager.lock"):
-        if action == "stop" and not ACTIVE.exists():
+        if action in ("stop", "recover") and not ACTIVE.exists():
             say("There is no managed MachineIOT stack to stop.")
             return
         project = config()
-        if action == "stop":
+        if action in ("stop", "recover"):
             session = load(ACTIVE)
             if session["project"] != project:
                 raise StackError("Restore the Firebase project used at startup before stopping MachineIOT.")
-            stop_stack(session)
+            if action == "recover":
+                recover_stale_state(session)
+            else:
+                stop_stack(session)
             return
         if action == "demo" and os.environ.get("DEMO_ENABLED", "").lower() != "true":
             raise StackError("Set DEMO_ENABLED=true in the local .env to run the synthetic publisher.")
@@ -809,6 +857,7 @@ def main(action):
                 webbrowser.open(WEB)
         except OSError:
             say(f"Could not open the browser automatically. Open {WEB} in your browser.")
+    keep_manager_visible(session)
 
 
 if __name__ == "__main__":
