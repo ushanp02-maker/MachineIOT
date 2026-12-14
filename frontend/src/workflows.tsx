@@ -295,7 +295,18 @@ export function Notifications({ company }: { company: Membership }) {
         <div className="prediction-body"><pre>{JSON.stringify(row.evidence, null, 2)}</pre>
           {company.role !== 'VIEWER' && !row.resolved && <div className="inline-actions">
             {!row.acknowledged && <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', {}); data.refresh() }}>Acknowledge</Action>}
-            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>{notifications.length ? 'No matching notifications.' : 'No monitoring alerts.'}</Empty>}
+            <Action run={async () => { await api('/notifications/' + row.id, company.id, 'PATCH', { resolve: true }); data.refresh() }}>Resolve</Action></div>}</div></details>)}</div> : <Empty>
+        <div style={{ textAlign: 'center', padding: '20px 10px' }}>
+          <strong style={{ fontSize: 16, color: '#334155' }}>
+            {notifications.length ? 'No matching notifications' : 'No notifications yet'}
+          </strong>
+          <p style={{ marginTop: 8, color: '#64748b' }}>
+            {notifications.length
+              ? 'Try another search or reset your filters.'
+              : 'New machine alerts will appear here.'}
+          </p>
+        </div>
+      </Empty>}
     </Panel>
   </Page>
 }
