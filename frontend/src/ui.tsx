@@ -33,7 +33,7 @@ export function Badge({ children }: { children: ReactNode }) {
   const text = String(children)
   const lower = text.toLowerCase()
   let tone = 'neutral'
-  if (['healthy', 'online', 'completed', 'active', 'approved'].includes(lower)) tone = 'green'
+  if (['healthy', 'normal', 'monitoring', 'baseline ready', 'online', 'completed', 'active', 'approved'].includes(lower)) tone = 'green'
   else if (['critical', 'urgent', 'disabled'].includes(lower)) tone = 'red'
   else if (['warning', 'inspection recommended', 'open', 'collecting', 'review', 'high'].includes(lower)) tone = 'amber'
   else if (['uncalibrated', 'in_progress', 'synthetic'].includes(lower)) tone = 'blue'
