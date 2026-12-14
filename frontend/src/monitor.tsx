@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, Cpu, Gauge, Plus, Search, Waves } from 'lucide-react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { onValue, ref } from 'firebase/database'
 import { api, realtime } from './api'
-import { clock, machineStatus, metrics, value, type Machine, type Membership, type Prediction, type Reading } from './domain'
+import { clock, machineStatus, metrics, value, type BaselineProfile, type FaultRisk, type Machine, type Membership, type Prediction, type Reading } from './domain'
 import { Action, ActionForm, Badge, Empty, ErrorBox, Field, Page, Panel, useData } from './ui'
 
-function useLive(company: string) {
+export function useLive(company: string) {
   const [live, setLive] = useState<Record<string, { latest?: Reading }>>({})
   const [connected, setConnected] = useState(false)
   useEffect(() => {
@@ -38,7 +38,7 @@ function useLive(company: string) {
   return { live, connected }
 }
 
-function Chart({ readings, metric, extra }: { readings: Reading[]; metric: typeof metrics[number]; extra?: Reading[] }) {
+export function Chart({ readings, metric, extra, baseline }: { readings: Reading[]; metric: typeof metrics[number]; extra?: Reading[]; baseline?: BaselineProfile }) {
   const points = useMemo(() => {
     const grouped = new Map<number, { time: number; value?: number; compare?: number }>()
     for (const reading of readings) {
@@ -59,6 +59,8 @@ function Chart({ readings, metric, extra }: { readings: Reading[]; metric: typeo
       <XAxis dataKey="time" type="number" domain={['dataMin','dataMax']} axisLine={false} tickLine={false} minTickGap={35} tick={{ fontSize: 11, fill: '#6c798d' }} tickFormatter={time => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />
       <YAxis axisLine={false} tickLine={false} width={46} tick={{ fontSize: 11, fill: '#6c798d' }} domain={['auto','auto']} />
       <Tooltip labelFormatter={time => new Date(time).toLocaleString()} formatter={(reading: number) => [reading.toFixed(3), metric.unit]} />
+      {baseline && <ReferenceArea y1={baseline.lower ?? baseline.p05} y2={baseline.upper} fill="#16a34a" fillOpacity={0.14} ifOverflow="extendDomain" />}
+      {baseline && <ReferenceLine y={baseline.median} stroke="#15803d" strokeDasharray="5 4" ifOverflow="extendDomain" />}
       <Area type="linear" dataKey="value" stroke={metric.color} strokeWidth={2.3} fill={'url(#fill-' + metric.id + ')'} isAnimationActive={false} connectNulls={Boolean(extra)} />
       {extra && <Area type="linear" dataKey="compare" stroke="#e19231" strokeWidth={2} fill="transparent" connectNulls isAnimationActive={false} />}
     </AreaChart>
@@ -185,7 +187,7 @@ export function MachineForm({ company, save }: { company: Membership; save: (mac
   </Page>
 }
 
-function merge(history?: Reading[], live?: Reading) {
+export function merge(history?: Reading[], live?: Reading) {
   const readings = history || []
   if (!live || readings.some(r => r.eventId === live.eventId)) return readings
   return [...readings, live].sort((a,b) => a.measuredAt.localeCompare(b.measuredAt))
