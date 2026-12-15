@@ -1,3 +1,4 @@
+#include "AcousticWindow.h"
 #include "MpuProfile.h"
 #include <ArduinoJson.h>
 #include <DallasTemperature.h>
@@ -13,7 +14,7 @@
 constexpr int VIBRATION_SAMPLES = 128;
 constexpr int AUDIO_SAMPLES = 256;
 constexpr int VIBRATION_HZ = mpu::sampleHz;
-constexpr int AUDIO_HZ = 16000;
+constexpr int AUDIO_HZ = acoustic::sampleRate;
 
 OneWire oneWire(4);
 DallasTemperature temperature(&oneWire);
@@ -191,32 +192,64 @@ void vibration(JsonDocument &payload) {
 
 void microphone(JsonDocument &payload) {
   if (!audioReady) return;
-  int32_t frames[AUDIO_SAMPLES];
+  int32_t frames[128 * 2];
   size_t bytes = 0;
-  if (i2s_read(I2S_NUM_0, frames, sizeof(frames), &bytes, pdMS_TO_TICKS(50)) != ESP_OK || bytes != sizeof(frames)) {
-    provisioning.sensors.microphone = "Read failed";
-    Serial.println("INMP441 sample read failed.");
+  // Drain the pending receiver queue, then wait through a DMA block boundary.
+  // RX runs between telemetry events; reading immediately would start with older audio.
+  bool drained = false;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    if (i2s_read(I2S_NUM_0, frames, sizeof(frames), &bytes, 0) != ESP_OK) break;
+    if (!bytes) {
+      drained = true;
+      break;
+    }
+  }
+  if (!drained) {
+    provisioning.sensors.microphone = "DMA drain failed";
+    Serial.println("INMP441 could not drain queued DMA audio.");
     return;
   }
-  float signal[AUDIO_SAMPLES];
-  bool hasVariation = false;
-  for (int i = 0; i < AUDIO_SAMPLES; ++i) {
-    signal[i] = frames[i] / 2147483648.0f;
-    hasVariation |= frames[i] != frames[0];
+  for (int discarded = 0; discarded < AUDIO_SAMPLES / 128; ++discarded) {
+    if (i2s_read(I2S_NUM_0, frames, sizeof(frames), &bytes, pdMS_TO_TICKS(50)) != ESP_OK || bytes != sizeof(frames)) {
+      provisioning.sensors.microphone = "DMA warm-up failed";
+      Serial.println("INMP441 fresh audio did not arrive after DMA drain.");
+      return;
+    }
   }
-  if (!hasVariation) {
+
+  acoustic::Window window;
+  float spectrum[acoustic::spectrumFrames];
+  while (window.count < acoustic::windowFrames) {
+    const size_t count = min(size_t(128), size_t(acoustic::windowFrames - window.count));
+    const size_t wanted = count * 2 * sizeof(int32_t);
+    if (i2s_read(I2S_NUM_0, frames, wanted, &bytes, pdMS_TO_TICKS(50)) != ESP_OK || bytes != wanted) {
+      provisioning.sensors.microphone = "Read failed";
+      Serial.printf("INMP441 incomplete capture at %u frames (%u/%u bytes).\n",
+                    window.count, unsigned(bytes), unsigned(wanted));
+      return;
+    }
+    for (size_t i = 0; i < count; ++i) window.add(frames + i * 2, spectrum);
+  }
+  Serial.printf("INMP441 %u frames, 24-bit ch1 [%ld,%ld], ch2 [%ld,%ld]\n",
+                window.count, long(window.low), long(window.high), long(window.spareLow), long(window.spareHigh));
+  if (!window.valid()) {
     provisioning.sensors.microphone = "No valid signal";
-    Serial.println("INMP441 stream is constant. Check wiring and channel select.");
+    Serial.println("INMP441 active channel constant. Check channel order, data, clock and L/R wiring.");
     return;
   }
-  const Features features = summarize(signal, AUDIO_SAMPLES, AUDIO_HZ);
+  const double rms = window.rms();
+  const double peak = window.peak();
+  bool spectrumVaries = false;
+  for (uint16_t i = 1; i < acoustic::spectrumFrames; ++i) spectrumVaries |= spectrum[i] != spectrum[0];
+  const float frequency = spectrumVaries ? summarize(spectrum, acoustic::spectrumFrames, AUDIO_HZ).frequency : 0;
   provisioning.sensors.microphone = "Available";
   auto out = payload["sound"].to<JsonObject>();
-  out["soundRms"] = features.rms;
-  out["peak"] = features.peak;
-  if (features.frequency > 0) out["frequencyHz"] = features.frequency;
-  if (features.rms > 0) out["crestFactor"] = features.crest;
-  Serial.printf("INMP441 relative RMS %.5f\n", features.rms);
+  out["soundRms"] = rms;
+  out["peak"] = peak;
+  if (frequency > 0) out["frequencyHz"] = frequency;
+  if (rms > 0) out["crestFactor"] = peak / rms;
+  payload["status"]["acousticProfile"] = acoustic::profile;
+  Serial.printf("INMP441 fresh RMS %.9g, peak %.9g, dominant %.1f Hz\n", rms, peak, frequency);
 }
 
 String eventId() {
@@ -244,7 +277,7 @@ void configureMicrophone() {
   config.mode = i2s_mode_t(I2S_MODE_MASTER | I2S_MODE_RX);
   config.sample_rate = AUDIO_HZ;
   config.bits_per_sample = I2S_BITS_PER_SAMPLE_32BIT;
-  config.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
+  config.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   config.dma_buf_count = 4;
   config.dma_buf_len = AUDIO_SAMPLES;
@@ -260,7 +293,7 @@ void configureMicrophone() {
     audioReady = false;
   }
   provisioning.sensors.microphone = audioReady ? "Awaiting valid audio" : "I2S setup failed";
-  Serial.println(audioReady ? "INMP441 I2S ready. Sensor presence is checked when sampling."
+  Serial.println(audioReady ? "INMP441 stereo I2S ready at 16000 Hz. Channel 1 selected."
                             : "INMP441 I2S setup failed.");
 }
 

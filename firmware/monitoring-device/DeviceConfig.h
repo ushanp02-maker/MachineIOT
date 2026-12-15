@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
-constexpr char FIRMWARE_VERSION[] = "monitoring-0.5";
+constexpr char FIRMWARE_VERSION[] = "monitoring-0.6";
 
 struct DeviceConfig {
   String ssid;
