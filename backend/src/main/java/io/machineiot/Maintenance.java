@@ -126,6 +126,149 @@ class Maintenance {
             """, company);
     }
 
+    @GetMapping("/reports/range")
+    @Transactional(readOnly = true)
+    Object reportsRange(
+            @AuthenticationPrincipal FirebaseToken token,
+            @RequestHeader("X-Company") String company,
+            @RequestParam String from,
+            @RequestParam String to,
+            @RequestParam(defaultValue="") String machine) {
+
+        data.member(token, company);
+
+        if (!machine.isEmpty()) {
+            data.machine(company, machine);
+        }
+
+        LocalDate start;
+        LocalDate end;
+
+        try {
+            start = LocalDate.parse(from);
+            end = LocalDate.parse(to);
+        } catch (RuntimeException e) {
+            throw error(400, "Invalid report dates");
+        }
+
+        LocalDate today = LocalDate.now(java.time.ZoneOffset.UTC);
+
+        if (start.isAfter(end)) {
+            throw error(400, "Invalid date range");
+        }
+
+        if (end.isAfter(today)) {
+            throw error(400, "Future dates are not allowed");
+        }
+
+        if (start.isBefore(today.minusDays(89))) {
+            throw error(400, "Select dates within the last 90 days");
+        }
+
+        var lower = start.atStartOfDay();
+        var requestedUpper = end.plusDays(1).atStartOfDay();
+        var retrievedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        var upper = requestedUpper.isBefore(retrievedAt)
+                ? requestedUpper : retrievedAt;
+
+        var rows = sql.queryForList("""
+            WITH sensor_data AS (
+                SELECT machine_id, event_id, measured_at, synthetic,
+                    CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,
+                        '$.temperature.temperatureC')) AS DECIMAL(14,6)) AS temp,
+                    CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,
+                        '$.vibration.vibrationRms')) AS DECIMAL(14,6)) AS vib,
+                    CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,
+                        '$.sound.soundRms')) AS DECIMAL(14,6)) AS snd
+                FROM sensor_readings
+                WHERE company_id=?
+                    AND measured_at>=?
+                    AND measured_at<?
+                    AND (?='' OR machine_id=?)
+            )
+            SELECT m.id, m.name, m.type,
+                COUNT(r.event_id) AS readings,
+                COUNT(CASE WHEN r.synthetic=TRUE THEN 1 END) AS synthetic_readings,
+                COUNT(CASE WHEN r.synthetic=FALSE THEN 1 END) AS device_readings,
+
+                ROUND(MIN(r.temp),2) AS min_temperature,
+                ROUND(AVG(r.temp),2) AS mean_temperature,
+                ROUND(MAX(r.temp),2) AS max_temperature,
+
+                ROUND(MIN(r.vib),3) AS min_vibration,
+                ROUND(AVG(r.vib),3) AS mean_vibration,
+                ROUND(MAX(r.vib),3) AS max_vibration,
+
+                ROUND(MIN(r.snd),3) AS min_sound,
+                ROUND(AVG(r.snd),3) AS mean_sound,
+                ROUND(MAX(r.snd),3) AS max_sound,
+
+                MIN(r.measured_at) AS first_reading,
+                MAX(r.measured_at) AS last_reading
+
+            FROM machines m
+            LEFT JOIN sensor_data r ON r.machine_id=m.id
+            WHERE m.company_id=?
+                AND NOT m.archived
+                AND (?='' OR m.id=?)
+            GROUP BY m.id,m.name,m.type
+            ORDER BY m.name
+            """, company, lower, upper, machine, machine,
+                 company, machine, machine);
+
+        for (var row : rows) {
+            String machineId = row.get("id").toString();
+
+            var faults = sql.queryForMap("""
+                SELECT COUNT(*) AS fault_count,
+                    COUNT(CASE WHEN condition_name='Critical' THEN 1 END)
+                        AS critical_count,
+                    COUNT(CASE WHEN condition_name='Warning' THEN 1 END)
+                        AS warning_count,
+                    COUNT(CASE WHEN condition_name='Inspection recommended'
+                        THEN 1 END) AS inspection_count
+                FROM fault_events
+                WHERE company_id=? AND machine_id=?
+                    AND created_at>=? AND created_at<?
+                """, company, machineId, lower, upper);
+
+            row.putAll(faults);
+
+            var predictions = sql.queryForList("""
+                SELECT result, created_at
+                FROM predictions
+                WHERE company_id=? AND machine_id=?
+                    AND created_at>=? AND created_at<?
+                ORDER BY created_at DESC,id DESC
+                LIMIT 1
+                """, company, machineId, lower, upper);
+
+            row.put("condition_name", "No analysis available");
+            row.put("health_score", null);
+            row.put("analysis_at", null);
+            row.put("analysis_source", null);
+            row.put("actions", List.of());
+
+            if (!predictions.isEmpty()) {
+                var prediction = predictions.get(0);
+                var result = data.parse(prediction.get("result"));
+
+                row.put("condition_name", result.getOrDefault(
+                    "condition", "No analysis available"));
+                row.put("health_score", result.get("healthScore"));
+                row.put("actions", result.getOrDefault(
+                    "actions", List.of()));
+                row.put("analysis_source", result.get("dataSource"));
+                row.put("analysis_at", prediction.get("created_at"));
+            }
+
+            row.put("retrieved_at",
+                retrievedAt.toInstant(java.time.ZoneOffset.UTC).toString());
+        }
+
+        return rows;
+    }
+
     @GetMapping("/reports/hourly")
     Object hourly(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                   @RequestParam String machine) {
