@@ -1,3 +1,4 @@
+import { MaintenancePerformancePanel } from './MaintenancePerformancePanel'
 import { MaintenanceCountdownPanel } from './MaintenanceCountdownPanel'
 import { ReportCoverage } from './ReportCoveragePanel'
 import { matchesNotificationDate } from './notificationDate'
@@ -216,6 +217,8 @@ export function Maintenance({ company, profile, section }: { company: Membership
     {section === 'tasks' && !tasks.loading && !tasks.error && tasks.data && (
       <MaintenanceCountdownPanel rows={items} />
     )}
+
+    {section === 'tasks' && !tasks.loading && !tasks.error && tasks.data && <MaintenancePerformancePanel key={company.id} rows={items} />}
 
     {section === 'tasks' && admin && <Panel title="Create maintenance task">
       {proposed.length > 0 && <div className="filters"><label className="field">Suggested from prediction<select value={suggestion} onChange={event => setSuggestion(event.target.value)}>
