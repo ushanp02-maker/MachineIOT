@@ -253,6 +253,7 @@ export function RiskSummary({ risk }: { risk?: FaultRisk }) {
   return <div className="risk-summary">
     <strong>Experimental fault risk · {risk?.risk || 'Insufficient data'}</strong>
     <p>{risk?.window ? `Potential fault window: ${risk.window.fromMinutes}–${risk.window.toMinutes} minutes` : 'No reliable fault window available.'}</p>
+    {!risk?.window && risk?.reason && <p>{risk.reason}</p>}
     {risk?.window && risk.scenarioCoverage !== undefined && <small>{Math.round(risk.scenarioCoverage * 100)}% of model scenarios crossed their cumulative damage budget. This is model coverage.</small>}
     {!!risk?.contributors?.length && <p>Contributing signals: {risk.contributors.map(key => metrics.find(metric => metric.field === key)?.title || key).join(', ')}</p>}
   </div>

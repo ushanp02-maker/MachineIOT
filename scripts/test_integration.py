@@ -267,3 +267,53 @@ def test_acoustic_profile_is_archived_and_legacy_is_excluded_from_hourly_mean(co
             time.sleep(1)
         else:
             pytest.fail("Corrected acoustic rollup was not produced")
+
+
+def test_historical_calibration_and_replay_are_physical_read_only_and_tenant_scoped(context):
+    _, admin, other_admin, company, other_company, _, _ = context
+    machine = request("/machines", admin, company, {"name": "Historical fixture", "type": "Fan"})["id"]
+    pair = request("/devices", admin, company, {"name": "Historical sensor"})
+    device = pair["id"]
+    key = request("/iot/claim", body={"deviceId": device, "code": pair["code"], "hardwareId": "test-" + device})["credential"]
+    request("/devices/" + device, admin, company, {"machineId": machine}, "PATCH")
+    start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
+    times = [start + timedelta(milliseconds=100 * i) for i in range(8)]
+    prefix = f"/machines/{machine}"
+    payloads = []
+    for i, measured in enumerate(times):
+        payload = reading(device, i, "healthy", generator(31), measured=measured)
+        payload["temperature"]["temperatureC"] = 35 if i < 7 else 46
+        payload["eventId"] = str(uuid.uuid4())
+        assert not request("/iot/telemetry", key, body=payload)["duplicate"]
+        payloads.append(payload)
+    query = urlencode({"from": start.isoformat(), "to": times[5].isoformat()})
+    historical = prefix + "/calibrations/historical?" + query
+    with pytest.raises(RuntimeError, match="HTTP 422"):
+        request(historical, admin, company, {"mode": "Nominal"})
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        request(historical, other_admin, company, {"mode": "Nominal", "allowDemo": True})
+    session = request(historical, admin, company, {"mode": "Nominal", "allowDemo": True})["id"]
+    assert request(prefix + "/historical-baselines", admin, company) == []
+    request(f"/calibrations/{session}/approve", admin, company, {})
+    baseline, = request(prefix + "/historical-baselines", admin, company)
+    assert baseline["statistics"]["historical"]["demonstration"]
+    assert "soundRms" not in baseline["statistics"]["profiles"]
+    assert request(prefix + "/baseline", admin, company)["state"] != "Baseline ready"
+    replay_range = {"baseline": session, "from": (times[5] + timedelta(milliseconds=10)).isoformat(),
+                    "to": (times[7] + timedelta(milliseconds=10)).isoformat()}
+    replay_path = prefix + "/historical-replay?"
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        request(replay_path + urlencode({**replay_range, "from": start.isoformat()}), admin, company)
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        request(replay_path + urlencode(replay_range), other_admin, other_company)
+    before = request(prefix + "/readings", admin, company)
+    predictions = request("/predictions?machine=" + machine, admin, company)
+    first = request(replay_path + urlencode(replay_range), admin, company)
+    assert first["historical"] and first["index"] == 0
+    assert [entry["eventId"] for entry in first["timeline"]] == [payload["eventId"] for payload in payloads[6:]]
+    assert first["result"]["condition"] == "Normal"
+    final = request(replay_path + urlencode({**replay_range, "event": payloads[7]["eventId"]}), admin, company)
+    assert final["index"] == 1 and final["result"]["healthScore"] < first["result"]["healthScore"]
+    assert final["result"]["faultRisk"]["reason"]
+    assert request(prefix + "/readings", admin, company) == before
+    assert request("/predictions?machine=" + machine, admin, company) == predictions

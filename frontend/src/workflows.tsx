@@ -3,7 +3,7 @@ import { UsbProvisioning } from './UsbProvisioning'
 import { useSearchParams } from 'react-router-dom'
 import { Clipboard, Download } from 'lucide-react'
 import { api, emulator } from './api'
-import { type Machine, type Membership, type Prediction, type Profile, type RecordRow } from './domain'
+import { archiveRange, clock, type HistoricalStatistics, type Machine, type Membership, type Prediction, type Profile, type RecordRow } from './domain'
 import { Action, ActionForm, Badge, Empty, ErrorBox, Field, Page, Panel, Records, useData } from './ui'
 import { download, PredictionList } from './monitor'
 
@@ -70,7 +70,24 @@ export function Calibration({ company }: { company: Membership }) {
         await api('/machines/' + machine + '/calibrations', company.id, 'POST', fields)
         sessions.refresh()
       }}><Field label="Operating mode" name="mode" initial="Normal operating load" required /></ActionForm>}
-      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}</small></span><Badge>{row.status === 'COLLECTING' ? 'Learning baseline' : row.status === 'APPROVED' ? 'Baseline ready' : String(row.status)}</Badge></summary>
+      {machine && company.role === 'ADMIN' && <details key={machine} className="callout">
+        <summary>Learn from historical physical measurements</summary>
+        <p>Choose a period known to contain normal operation. Review the selected window and sensor coverage before approving it for historical replay.</p>
+        <ActionForm label="Find historical baseline" submit={async fields => {
+          await api('/machines/' + machine + '/calibrations/historical?' + archiveRange(fields), company.id, 'POST', {
+            mode: fields.mode, allowDemo: fields.sampleRequirement === 'demo',
+          })
+          sessions.refresh()
+        }}>
+          <Field label="Operating mode" name="mode" initial="Normal operating load" required />
+          <Field label="Search start (local time)" name="from" type="datetime-local" required />
+          <Field label="Search end (local time)" name="to" type="datetime-local" required />
+          <Field label="Sample requirement" name="sampleRequirement" options={[
+            ['standard', 'Standard (at least 12 samples)'], ['demo', 'Allow six-sample demonstration fallback'],
+          ]} />
+        </ActionForm>
+      </details>}
+      {sessions.data?.length ? <div className="prediction-list">{sessions.data.map(row => <details key={String(row.id)}><summary><span><strong>{String(row.mode)}</strong><small>{String(row.started_at)}{(row.statistics as HistoricalStatistics | undefined)?.historical && ' · Historical'}</small></span><Badge>{row.status === 'COLLECTING' ? 'Learning baseline' : row.status === 'APPROVED' ? 'Baseline ready' : String(row.status)}</Badge></summary>
         <div className="prediction-body">
           {row.progress != null && <div className="learning-progress">
             {Object.entries(row.progress as Record<string, { count: number; seconds: number }>).map(([metric, progress]) => {
@@ -83,6 +100,7 @@ export function Calibration({ company }: { company: Membership }) {
               </label>
             })}
           </div>}
+          <HistoricalReview statistics={row.statistics as HistoricalStatistics | undefined} />
           {row.statistics != null && <Records rows={Object.entries((row.statistics as { profiles: Record<string, RecordRow> }).profiles).map(([metric, profile]) => ({ metric, ...profile }))} columns={[[ 'metric','Metric'],['count','Samples'],['mean','Mean'],['std','Standard deviation'],['median','Median'],['p05','P05'],['p95','P95'],['upper','Upper bound']]} />}
           {company.role === 'ADMIN' && ['COLLECTING','REVIEW'].includes(String(row.status)) && <div className="inline-actions">
             <Action run={async () => {
@@ -93,6 +111,16 @@ export function Calibration({ company }: { company: Membership }) {
         </div></details>)}</div> : <Empty>{machine ? 'No calibration sessions for this machine.' : 'Select a machine to view its baseline history.'}</Empty>}
     </Panel>
   </Page>
+}
+
+function HistoricalReview({ statistics }: { statistics?: HistoricalStatistics }) {
+  if (!statistics?.historical) return null
+  const { historical, learningStart, learningEnd, selectionCutoff } = statistics
+  return <div className="callout">
+    <Badge>{historical.demonstration ? 'Six-sample demonstration baseline' : 'Historical baseline'}</Badge>
+    <p>{clock(learningStart)} to {clock(learningEnd)} · {historical.retainedSamples} retained readings · {historical.excludedOutliers} outliers excluded</p>
+    <p>Replay starts after the search cutoff of {clock(selectionCutoff)}. The review table shows the sensors that qualified for this baseline.</p>
+  </div>
 }
 
 export function Predictions({ company }: { company: Membership }) {

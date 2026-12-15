@@ -2,7 +2,9 @@ package io.machineiot;
 
 import com.google.firebase.auth.FirebaseToken;
 import java.net.http.HttpClient;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,6 +84,7 @@ class Condition {
             FROM machine_baselines b JOIN calibration_sessions s ON s.id=b.id AND s.company_id=b.company_id AND s.machine_id=b.machine_id
             JOIN devices learned ON learned.id=s.device_id AND learned.company_id=s.company_id
             WHERE b.company_id=? AND b.machine_id=? AND learned.synthetic=?
+            AND JSON_EXTRACT(b.statistics, '$.historical') IS NULL
             AND (?='' OR b.mode=?) ORDER BY b.created_at DESC,b.id DESC LIMIT 1
             """, company, machine, synthetic, mode, mode).stream().findFirst();
     }
@@ -142,6 +145,95 @@ class Condition {
             """, session, company, machine, device.get("device_id"), field(body, "mode", 80));
         data.audit(company, token.getUid(), "CALIBRATION_STARTED", session);
         return Map.of("id", session);
+    }
+
+    @PostMapping("/machines/{machine}/calibrations/historical")
+    @Transactional
+    Object historicalCalibration(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                                 @PathVariable String machine, @RequestParam Instant from, @RequestParam Instant to,
+                                 @RequestBody Map<String, Object> body) {
+        data.member(token, company, "ADMIN");
+        data.machine(company, machine);
+        validateArchiveRange(from, to);
+        String mode = field(body, "mode", 80);
+        var readings = archive(company, machine, from, to, 2001, "");
+        if (readings.size() > 2000) throw error(422, "Narrow the normal-operation range to at most 2,000 readings.");
+        var result = call("/baseline/historical", Map.of("readings", readings, "allowDemo", Boolean.TRUE.equals(body.get("allowDemo"))));
+        var statistics = data.parse(data.json(result));
+        String device = field(statistics, "deviceId", 36);
+        statistics.remove("deviceId");
+        statistics.put("selectionFrom", from.toString());
+        statistics.put("selectionCutoff", to.toString());
+        String session = id();
+        sql.update("""
+            INSERT INTO calibration_sessions(id,company_id,machine_id,device_id,mode,started_at,ended_at,status,statistics)
+            VALUES (?,?,?,?,?,?,?,'REVIEW',?)
+            """, session, company, machine, device, mode,
+                Timestamp.from(Instant.parse(statistics.get("learningStart").toString())),
+                Timestamp.from(Instant.parse(statistics.get("learningEnd").toString())), data.json(statistics));
+        data.audit(company, token.getUid(), "HISTORICAL_CALIBRATION_READY", session);
+        return Map.of("id", session);
+    }
+
+    @GetMapping("/machines/{machine}/historical-baselines")
+    Object historicalBaselines(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                               @PathVariable String machine) {
+        data.member(token, company);
+        data.machine(company, machine);
+        return decoded("statistics", sql.queryForList("""
+            SELECT id,mode,created_at,statistics FROM machine_baselines
+            WHERE company_id=? AND machine_id=? AND JSON_EXTRACT(statistics, '$.historical') IS NOT NULL
+            ORDER BY created_at DESC,id DESC
+            """, company, machine));
+    }
+
+    @GetMapping("/machines/{machine}/historical-replay")
+    Object historicalReplay(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
+                            @PathVariable String machine, @RequestParam String baseline,
+                            @RequestParam Instant from, @RequestParam Instant to,
+                            @RequestParam(defaultValue="") String event) {
+        data.member(token, company);
+        data.machine(company, machine);
+        validateArchiveRange(from, to);
+        var learned = data.one("""
+            SELECT b.statistics,s.device_id FROM machine_baselines b
+            JOIN calibration_sessions s ON s.id=b.id AND s.company_id=b.company_id AND s.machine_id=b.machine_id
+            WHERE b.company_id=? AND b.machine_id=? AND b.id=? AND JSON_EXTRACT(b.statistics, '$.historical') IS NOT NULL
+            """, company, machine, baseline);
+        var statistics = data.parse(learned.get("statistics"));
+        var cutoff = Instant.parse(statistics.get("selectionCutoff").toString());
+        if (!from.isAfter(cutoff)) throw error(400, "Start replay after the entire baseline search range.");
+        var readings = archive(company, machine, from, to, 361, learned.get("device_id").toString());
+        if (readings.isEmpty()) throw error(422, "No later physical readings from the baseline device were found in this range.");
+        boolean truncated = readings.size() == 361;
+        if (truncated) readings = readings.subList(0, 360);
+        int index = 0;
+        if (!event.isEmpty()) {
+            while (index < readings.size() && !event.equals(readings.get(index).get("eventId"))) index++;
+            if (index == readings.size()) throw error(404, "Replay observation not found in this range.");
+        }
+        var prefix = readings.subList(0, index + 1);
+        var result = call("/analyze", Map.of("readings", prefix, "baseline", statistics));
+        var timeline = readings.stream().map(row -> Map.of("eventId", row.get("eventId"), "measuredAt", row.get("measuredAt"))).toList();
+        return Map.of("historical", true, "timeline", timeline, "truncated", truncated,
+                "index", index, "reading", readings.get(index), "result", result);
+    }
+
+    private void validateArchiveRange(Instant from, Instant to) {
+        if (!to.isAfter(from) || Duration.between(from, to).compareTo(Duration.ofDays(7)) > 0) {
+            throw error(400, "Choose a forward time range of at most seven days.");
+        }
+    }
+
+    private List<Map<String, Object>> archive(String company, String machine, Instant from, Instant to,
+                                              int limit, String device) {
+        return sql.queryForList("""
+            SELECT payload FROM sensor_readings
+            WHERE company_id=? AND machine_id=? AND synthetic=FALSE AND measured_at BETWEEN ? AND ?
+            AND (?='' OR device_id=?)
+            ORDER BY measured_at,device_id,event_id LIMIT ?
+            """, company, machine, Timestamp.from(from), Timestamp.from(to), device, device, limit)
+                .stream().map(row -> data.parse(row.get("payload"))).toList();
     }
 
     private List<Map<String, Object>> calibrationReadings(String company, String session) {

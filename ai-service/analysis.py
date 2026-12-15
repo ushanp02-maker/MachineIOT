@@ -37,17 +37,21 @@ def sources(readings):
     return {"synthetic" if row.get("synthetic") is True else "device" for row in readings}
 
 
+def reading_time(row):
+    return datetime.fromisoformat(row["measuredAt"].replace("Z", "+00:00")).timestamp()
+
+
 def series(readings, metric):
     samples = {}
     for row in readings:
         value = measured(row, metric)
         if value is not None:
-            time = datetime.fromisoformat(row["measuredAt"].replace("Z", "+00:00")).timestamp()
+            time = reading_time(row)
             samples[time] = float(value)
     return sorted(samples.items())
 
 
-def calibrate(readings):
+def calibrate(readings, *, minimum=MIN_SAMPLES, duration=MIN_BASELINE_SECONDS, optional_acoustic=False):
     batch_sources = sources(readings)
     if len(batch_sources) > 1:
         raise ValueError("Calibration requires readings from a single data source")
@@ -55,7 +59,7 @@ def calibrate(readings):
     floors = {"temperatureC": 0.25, "vibrationRms": 0.015, "soundRms": 0.005}
     for metric, floor in floors.items():
         observed = series(readings, metric)
-        if len(observed) < MIN_SAMPLES or observed[-1][0] - observed[0][0] < MIN_BASELINE_SECONDS:
+        if len(observed) < minimum or observed[-1][0] - observed[0][0] < duration:
             continue
         values = np.array([value for _, value in observed])
         mean, std = np.mean(values), np.std(values, ddof=1)
@@ -67,6 +71,8 @@ def calibrate(readings):
         early = values[:edge]
         early_scale = max(floor, 1.4826 * np.median(abs(early - np.median(early))))
         if shift > 4 * early_scale or np.mean(abs(values - median) > 6 * scale) > .08:
+            if optional_acoustic and metric == "soundRms":
+                continue
             raise ValueError("Calibration contains drift or outliers. Collect a stable normal operating window.")
         profiles[metric] = {
             "count": len(values), "mean": float(mean), "std": float(std), "robustScale": scale,
@@ -75,7 +81,7 @@ def calibrate(readings):
             "upper": median + 3 * scale,
         }
     if not profiles:
-        raise ValueError(f"Collect at least {MIN_SAMPLES} normal samples over {MIN_BASELINE_SECONDS} seconds for a sensor")
+        raise ValueError(f"Collect at least {minimum} normal samples over {duration} seconds for a sensor")
     features = []
     axes = list(profiles)
     for row in readings:
@@ -84,15 +90,15 @@ def calibrate(readings):
             features.append(values)
     frequencies = {}
     for group in ("vibration", "sound"):
-        values = [r.get(group, {}).get("frequencyHz") for r in readings if group != "sound" or current_acoustics(r)]
+        values = [r.get(group, {}).get("frequencyHz") for r in readings if group != "sound" or (current_acoustics(r) and (not optional_acoustic or "soundRms" in profiles))]
         values = [v for v in values if isinstance(v, (int, float))]
         if values:
             frequencies[group] = float(np.median(values))
     return {"profiles": profiles, "axes": axes, "samples": features[-500:], "medianFrequencyHz": frequencies,
             "dataSource": next(iter(batch_sources)), "baselineVersion": BASELINE_VERSION,
             **({"acousticProfile": ACOUSTIC_PROFILE} if "soundRms" in profiles and "device" in batch_sources else {}),
-            "learningStart": min(row["measuredAt"] for row in readings),
-            "learningEnd": max(row["measuredAt"] for row in readings)}
+            "learningStart": min(readings, key=reading_time)["measuredAt"],
+            "learningEnd": max(readings, key=reading_time)["measuredAt"]}
 
 
 def analyze(readings, baseline, thresholds):

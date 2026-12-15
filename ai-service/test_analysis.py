@@ -77,3 +77,80 @@ def test_corrected_acoustics_do_not_mix_with_legacy_capture_or_baselines():
     old_baseline = {**baseline, "acousticProfile": None}
     assert "soundRms" not in analyze(corrected, old_baseline, {})["evidence"]
     assert analyze(corrected, baseline, {})["evidence"]["soundRms"]["available"]
+
+
+def archived(count, slope=0):
+    return [{**row, "synthetic": False, "deviceId": "physical-device", "sound": {"soundRms": 2e-10}}
+            for row in samples(count, slope)]
+
+
+def test_historical_selection_filters_outliers_and_legacy_audio_without_rewriting_samples():
+    from copy import deepcopy
+    from historical import historical_baseline
+
+    rows = archived(16)
+    rows[7]["temperature"]["temperatureC"] = 95
+    before = deepcopy(rows)
+    baseline = historical_baseline(rows[::-1], allow_demo=True)
+    assert rows == before
+    assert baseline["historical"]["excludedOutliers"] == 1
+    assert not baseline["historical"]["demonstration"]
+    assert baseline["profiles"]["temperatureC"]["median"] == 34
+    assert set(baseline["profiles"]) == {"temperatureC", "vibrationRms"}
+
+
+def test_historical_demo_requires_opt_in_and_never_combines_devices_or_duplicate_times():
+    from historical import historical_baseline
+
+    rows = archived(6)
+    with pytest.raises(ValueError, match="No stable"):
+        historical_baseline(rows)
+    assert historical_baseline(rows, allow_demo=True)["historical"]["demonstration"]
+    with pytest.raises(ValueError, match="No stable"):
+        historical_baseline(rows[:3] + [{**row, "deviceId": "other"} for row in rows[3:]], allow_demo=True)
+    with pytest.raises(ValueError, match="No stable"):
+        historical_baseline(rows[:5] * 3, allow_demo=True)
+    with pytest.raises(ValueError, match="physical"):
+        historical_baseline(samples(16), allow_demo=True)
+
+
+def test_historical_rejects_drift_and_omits_unreliable_corrected_acoustics():
+    from analysis import ACOUSTIC_PROFILE
+    from historical import historical_baseline
+
+    drifting = archived(14, slope=1)
+    for row in drifting:
+        del row["vibration"]
+    with pytest.raises(ValueError, match="No stable"):
+        historical_baseline(drifting)
+    stable = archived(14)
+    for index, row in enumerate(stable):
+        row.update(status={"acousticProfile": ACOUSTIC_PROFILE}, sound={"soundRms": .05 + index * .03})
+    baseline = historical_baseline(stable)
+    assert "soundRms" not in baseline["profiles"]
+
+
+def test_archived_prediction_uses_latest_prefix_and_reports_reason_without_trend():
+    from historical import historical_baseline
+
+    baseline = historical_baseline(archived(12), allow_demo=True)
+    later = archived(2)
+    later[1]["temperature"]["temperatureC"] = 42
+    early = analyze(later[:1], baseline, {})
+    late = analyze(later, baseline, {})
+    assert early["condition"] == "Normal"
+    assert late["healthScore"] < early["healthScore"]
+    assert late["evidence"]["temperatureC"]["thresholdExceeded"]
+    assert late["faultRisk"]["window"] is None and late["faultRisk"]["reason"]
+
+
+def test_historical_standard_baseline_can_span_dense_archive():
+    from historical import historical_baseline
+
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    rows = archived(130)
+    for index, row in enumerate(rows):
+        row["measuredAt"] = (start + timedelta(milliseconds=500 * index)).isoformat()
+    baseline = historical_baseline(rows, allow_demo=True)
+    assert not baseline["historical"]["demonstration"]
+    assert baseline["profiles"]["temperatureC"]["count"] >= 111

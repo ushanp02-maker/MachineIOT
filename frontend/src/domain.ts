@@ -14,7 +14,14 @@ export type Reading = {
 }
 export type FaultRisk = {
   risk: string; window?: { fromMinutes: number; toMinutes: number } | null; contributors?: string[]
-  scenarioCoverage?: number
+  scenarioCoverage?: number; reason?: string
+}
+export type HistoricalStatistics = {
+  historical: { demonstration: boolean; retainedSamples: number; minimumSamples: number; excludedOutliers: number }
+  learningStart: string; learningEnd: string; selectionCutoff: string
+}
+export function archiveRange(fields: Record<string, string>) {
+  return new URLSearchParams({ from: new Date(fields.from).toISOString(), to: new Date(fields.to).toISOString() })
 }
 export type BaselineProfile = { median: number; lower?: number; p05: number; upper: number; count: number }
 export type BaselineSummary = {

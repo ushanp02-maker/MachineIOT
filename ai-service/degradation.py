@@ -33,9 +33,10 @@ def estimate(evidence):
     result = {"experimental": True, "horizonMinutes": HORIZON_MINUTES,
               "risk": "Low", "window": None, "contributors": list(active)}
     if len(available) < 2 or not any(item.get("trendReady") for item in available.values()):
-        return {**result, "risk": "Insufficient data"}
+        return {**result, "risk": "Insufficient data", "reason": "A fault window needs at least two available parameters and enough time-series history to estimate trends."}
     if len(active) < 2:
-        return {**result, "risk": "Elevated" if active else "Low"}
+        return {**result, "risk": "Elevated" if active else "Low",
+                "reason": "Fewer than two parameters show corroborating, sustained deterioration."}
     # Each scenario varies the continuation of the observed trends and the damage budget.
     # Stress accumulates over time from simultaneous departures and recurring excursions.
     crossings = []
@@ -51,7 +52,7 @@ def estimate(evidence):
                     crossings.append(minute)
                     break
     if len(crossings) < 16:
-        return {**result, "risk": "Elevated"}
+        return {**result, "risk": "Elevated", "reason": "The experimental scenarios do not support a consistent window within the forecast horizon."}
     lo, hi = np.quantile(crossings, [.1, .9])
     return {**result, "risk": "Elevated", "window": {"fromMinutes": math.floor(lo), "toMinutes": math.ceil(hi)},
             "scenarioCoverage": len(crossings) / 20}

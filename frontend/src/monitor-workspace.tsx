@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { HistoricalReplay } from './historical-replay'
 import { ACOUSTIC_PROFILE, clock, machineStatus, metrics, usesCurrentAcoustics, value, type BaselineSummary, type Machine, type Membership, type Prediction, type Reading, type RecordRow } from './domain'
 import { Action, Badge, Empty, ErrorBox, Page, Panel, Records, useData } from './ui'
 import { Chart, download, merge, PredictionList, RiskSummary, useLive } from './monitor'
@@ -79,9 +80,22 @@ function useTrend(company: string, machine: string, initialRange = 0, live = fal
 }
 
 export function Dashboard({ company }: { company: Membership }) {
+  const picker = useSelectedMachine(company.id)
+  const [historical, setHistorical] = useState(false)
+  return <Page title="Dashboard" action={<MachinePicker selected={picker} />}>
+    <ErrorBox error={picker.error} />
+    <div className="inline-actions" aria-label="Monitoring mode">
+      <button className={'button ' + (historical ? 'secondary' : 'primary')} aria-pressed={!historical} onClick={() => setHistorical(false)}>Live monitoring</button>
+      <button className={'button ' + (historical ? 'primary' : 'secondary')} aria-pressed={historical} onClick={() => setHistorical(true)}>Historical replay</button>
+    </div>
+    {historical
+      ? picker.machine ? <HistoricalReplay key={picker.machine.id} company={company.id} machine={picker.machine.id} /> : <Empty>Select a machine to replay its archive.</Empty>
+      : <LiveDashboard company={company} machine={picker.machine} />}
+  </Page>
+}
+
+function LiveDashboard({ company, machine }: { company: Membership; machine?: Machine }) {
   const id = company.id
-  const picker = useSelectedMachine(id)
-  const machine = picker.machine
   const prefix = machine ? '/machines/' + machine.id : ''
   const baseline = useData<BaselineSummary>(prefix ? prefix + '/baseline' : '', id, 10000)
   const predictions = useData<Prediction[]>(machine ? '/predictions?machine=' + machine.id : '', id, 12000)
@@ -105,8 +119,8 @@ export function Dashboard({ company }: { company: Membership }) {
   const lastSeen = machine?.last_seen || sample?.measuredAt
   const showScore = !offline && condition !== 'Insufficient data' && condition !== 'Learning' && condition !== 'Uncalibrated'
   const matchingWarnings = warnings.data?.filter(row => !row.resolved && (row.resource_id === machine?.id || row.resource_id === machine?.device_id)).slice(0, 5)
-  return <Page title="Dashboard" action={<MachinePicker selected={picker} />}>
-    <ErrorBox error={picker.error || baseline.error || predictions.error || trend.history.error || warnings.error} />
+  return <>
+    <ErrorBox error={baseline.error || predictions.error || trend.history.error || warnings.error} />
     {!machine ? <Empty>Register a machine in Machines &amp; Devices to begin monitoring.</Empty> : <>
       <div className="asset-summary">
         <Badge>{condition === 'Uncalibrated' ? 'Insufficient data' : condition}</Badge>
@@ -155,7 +169,7 @@ export function Dashboard({ company }: { company: Membership }) {
         <Records rows={matchingWarnings || []} columns={[[ 'kind','Warning'],['severity','Severity'],['created_at','Time']]} />
       </Panel>
     </>}
-  </Page>
+  </>
 }
 
 export function History({ company }: { company: Membership }) {
