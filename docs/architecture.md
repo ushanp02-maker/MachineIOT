@@ -18,8 +18,16 @@ An assignment is an interval. The server derives the historical machine from the
 
 A baseline records healthy observations for an assigned device and operating mode. Review checks medians, percentiles, scale, and frequency statistics before activation. Reassignment requires a new baseline. Live analysis uses the latest approved baseline for the active assignment. Automatic operating-mode inference is future work.
 
-Health starts at 100 and subtracts per-sensor penalties for deviations over one standard deviation, persistent threshold breaches, and supported threshold forecasts. Each sensor contributes at most 45 points and a multivariate anomaly adds 10. Missing calibrated signals suppress the score. Temperature and vibration are required for calibration. Acoustic measurements are optional. Forecasts require 12 samples and at least 45 seconds of coverage, use rolling medians and linear regression, and require a positive slope, p-value at most 0.01, and R² of at least 0.65. Forecast intervals reflect slope uncertainty under regression assumptions and do not estimate equipment life.
 
 The reference deployment uses one backend worker. Device rate limits and alert deduplication are process-local. Horizontal deployment requires shared rate limiting and coordinated background workers. MySQL keeps raw telemetry for 90 days by default. The reports endpoint calculates seven-day aggregates. Offline condition uses a 30-second stale threshold by default.
 
 Hourly aggregates retain source provenance and include sample counts and per-sensor means. Configure raw retention with `RETENTION_DAYS`, aggregate retention with `AGGREGATE_RETENTION_DAYS`, and refresh frequency with `AGGREGATE_INTERVAL_MS`. A positive `MACHINE_LIMIT` caps active machines per company.
+
+
+## Current assessment and operations
+
+The company workspace has three top-level pages. Dashboard combines live Realtime Database readings with archived MySQL samples, including a polling fallback. Long ranges use at most one actual reading per time bucket. Machines & Devices groups registration, USB setup and calibration. Maintenance & History shows tenant-scoped readings, fault events, records and forecasts.
+
+Baselines remain tied to machine, tenant, operating mode and source. Approved profiles are immutable during monitoring. Immediate threshold alerts and experimental joint deterioration forecasts use separate outputs. See [AI methodology](ai-methodology.md).
+
+The Windows launcher keeps a visible owner terminal, checks readiness, and stages Firebase export independently of the final emulator exit. It promotes validated snapshots with an atomic pointer and preserves recovery material when export or process checks fail. See the [recovery workflow](../README.md#recover-one-click-startup-safely).

@@ -33,7 +33,7 @@ export function Badge({ children }: { children: ReactNode }) {
   const text = String(children)
   const lower = text.toLowerCase()
   let tone = 'neutral'
-  if (['healthy', 'online', 'completed', 'active', 'approved'].includes(lower)) tone = 'green'
+  if (['healthy', 'normal', 'monitoring', 'baseline ready', 'online', 'completed', 'active', 'approved'].includes(lower)) tone = 'green'
   else if (['critical', 'urgent', 'disabled'].includes(lower)) tone = 'red'
   else if (['warning', 'inspection recommended', 'open', 'collecting', 'review', 'high'].includes(lower)) tone = 'amber'
   else if (['uncalibrated', 'in_progress', 'synthetic'].includes(lower)) tone = 'blue'
@@ -66,7 +66,7 @@ export function Field({ label, name, type = 'text', initial, required = false, o
     ? <select name={name} defaultValue={String(initial ?? '')} required={required}>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>
     : type === 'textarea'
       ? <textarea name={name} defaultValue={String(initial ?? '')} required={required} rows={3} />
-      : <input name={name} type={type} defaultValue={String(initial ?? '')} required={required} step={type === 'number' ? 'any' : undefined} />}</label>
+      : <input name={name} type={type} defaultValue={String(initial ?? '')} required={required} step={type === 'number' ? 'any' : type === 'datetime-local' ? 1 : undefined} />}</label>
 }
 
 export function ActionForm({ children, submit, label }: { children: ReactNode; submit: (fields: Record<string, string>) => Promise<void>; label: string }) {

@@ -21,6 +21,7 @@ import static io.machineiot.Data.*;
 @RestController
 @RequestMapping("/api")
 class Telemetry {
+    static final String ACOUSTIC_PROFILE = "inmp441-stereo-24-v1";
     private static final Map<String, Set<String>> FEATURES = Map.of(
             "temperature", Set.of("temperatureC", "averageC", "minC", "maxC", "rateCPerMinute"),
             "vibration", Set.of("vibrationRms", "x", "y", "z", "peak", "frequencyHz", "crestFactor", "gyroX", "gyroY", "gyroZ"),
@@ -58,6 +59,7 @@ class Telemetry {
               AND a.ended_at IS NULL WHERE d.company_id=? ORDER BY d.name
             """, staleSeconds, company).stream().map(row -> {
                 if (row.get("status") != null) row.put("status", data.parse(row.get("status")));
+                if (row.get("hardware_id") instanceof String hardware) row.put("hardware_id", HardwareIds.canonical(hardware));
                 return row;
             }).toList();
     }
@@ -136,6 +138,49 @@ class Telemetry {
         data.audit(company, token.getUid(), "DEVICE_UPDATED", device);
     }
 
+    @PostMapping("/platform/devices/transfer")
+    @Transactional
+    void transferHardware(@AuthenticationPrincipal FirebaseToken token, @RequestBody Map<String,Object> body) {
+        data.platform(token);
+        String sourceId = uuid(body, "sourceDeviceId");
+        String targetId = uuid(body, "targetDeviceId");
+        if (sourceId.equals(targetId)) throw error(400, "Choose two different device records");
+
+        var devices = sql.queryForList("""
+            SELECT d.id,d.company_id,d.hardware_id,d.synthetic,d.active,c.active AS company_active
+            FROM devices d JOIN companies c ON c.id=d.company_id
+            WHERE d.id IN (?,?) ORDER BY d.id FOR UPDATE
+            """, sourceId, targetId);
+        if (devices.size() != 2) throw error(404, "Device record not found");
+        var source = devices.stream().filter(row -> sourceId.equals(row.get("id"))).findFirst().orElseThrow();
+        var target = devices.stream().filter(row -> targetId.equals(row.get("id"))).findFirst().orElseThrow();
+        String sourceCompany = source.get("company_id").toString();
+        String targetCompany = target.get("company_id").toString();
+        if (sourceCompany.equals(targetCompany)) throw error(400, "Use machine reassignment within a company");
+        if (!(source.get("hardware_id") instanceof String registered) || enabled(source.get("synthetic"))
+                || enabled(source.get("active")) || !enabled(source.get("company_active"))
+                || enabled(target.get("synthetic")) || !enabled(target.get("active"))
+                || !enabled(target.get("company_active")) || target.get("hardware_id") != null) {
+            throw error(409, "Source must be disabled physical hardware and destination must be a new active physical device");
+        }
+        String[] aliases = HardwareIds.aliases(registered);
+        if (!sql.queryForList("SELECT id FROM devices WHERE id<>? AND hardware_id IN (?,?,?)",
+                sourceId, aliases[0], aliases[1], aliases[2]).isEmpty()) {
+            throw error(409, "Resolve duplicate legacy hardware records before transferring");
+        }
+        revoke(sourceId);
+        revoke(targetId);
+        sql.update("""
+            UPDATE device_assignments SET ended_at=UTC_TIMESTAMP(3)
+            WHERE company_id=? AND device_id=? AND ended_at IS NULL
+            """, sourceCompany, sourceId);
+        sql.update("UPDATE devices SET hardware_id=NULL WHERE id=? AND company_id=?", sourceId, sourceCompany);
+        sql.update("UPDATE devices SET hardware_id=? WHERE id=? AND company_id=?", aliases[0], targetId, targetCompany);
+        data.audit(sourceCompany, token.getUid(), "DEVICE_HARDWARE_RELEASED", sourceId);
+        data.audit(targetCompany, token.getUid(), "DEVICE_HARDWARE_RECEIVED", targetId);
+        data.audit(null, token.getUid(), "DEVICE_HARDWARE_TRANSFERRED", sourceId + ":" + targetId);
+    }
+
     private void revoke(String device) {
         sql.update("""
             UPDATE device_credentials SET revoked=TRUE,secret_hash=NULL,claim_hash=NULL,claim_until=NULL WHERE device_id=?
@@ -153,15 +198,19 @@ class Telemetry {
             AND k.claim_until>UTC_TIMESTAMP(3) FOR UPDATE
             """, device);
         if (!matches(row.get("claim_hash"), field(body, "code", 100))) throw error(401, "Invalid pairing code");
-        String hardwareId = field(body, "hardwareId", 100);
-        if (!sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id=? AND NOT active", hardwareId).isEmpty()) {
-            throw error(403, "Hardware identifier disabled by platform");
-        }
-        if (row.get("hardware_id") != null && !row.get("hardware_id").equals(hardwareId)) throw error(409, "Hardware identifier differs");
-        try {
-            sql.update("UPDATE devices SET hardware_id=? WHERE id=?", hardwareId, device);
-        } catch (DuplicateKeyException used) {
-            throw error(409, "Hardware identifier already registered");
+        String hardwareId = HardwareIds.canonical(field(body, "hardwareId", 100));
+        if (hardwareDisabled(hardwareId)) throw error(403, "Hardware identifier disabled by platform");
+        if (row.get("hardware_id") instanceof String registered) {
+            if (!HardwareIds.canonical(registered).equals(hardwareId)) throw error(409, "Hardware identifier differs");
+        } else {
+            String[] aliases = HardwareIds.aliases(hardwareId);
+            if (!sql.queryForList("SELECT id FROM devices WHERE hardware_id IN (?,?,?)",
+                    (Object[]) aliases).isEmpty()) throw error(409, "Hardware identifier already registered");
+            try {
+                sql.update("UPDATE devices SET hardware_id=? WHERE id=?", hardwareId, device);
+            } catch (DuplicateKeyException used) {
+                throw error(409, "Hardware identifier already registered");
+            }
         }
         String credential = secret();
         sql.update("""
@@ -178,12 +227,14 @@ class Telemetry {
         limit("ingest:" + request.getRemoteAddr(), 1800);
         String device = uuid(body, "deviceId");
         var credentials = sql.queryForList("""
-            SELECT d.company_id,d.synthetic,k.secret_hash FROM devices d JOIN device_credentials k ON k.device_id=d.id
-            JOIN companies c ON c.id=d.company_id LEFT JOIN platform_devices p ON p.hardware_id=d.hardware_id
-            WHERE d.id=? AND d.active AND c.active AND NOT k.revoked AND COALESCE(p.active,TRUE) FOR UPDATE
+            SELECT d.company_id,d.synthetic,d.hardware_id,k.secret_hash FROM devices d JOIN device_credentials k ON k.device_id=d.id
+            JOIN companies c ON c.id=d.company_id WHERE d.id=? AND d.active AND c.active AND NOT k.revoked FOR UPDATE
             """, device);
         if (credentials.isEmpty() || !auth.startsWith("Bearer ") || auth.length() > 120
                 || !matches(credentials.get(0).get("secret_hash"), auth.substring(7))) throw error(401, "Invalid device credential");
+        if (credentials.get(0).get("hardware_id") instanceof String hardware && hardwareDisabled(hardware)) {
+            throw error(401, "Invalid device credential");
+        }
         limit("device:" + device, 120);
         String company = credentials.get(0).get("company_id").toString();
         boolean synthetic = enabled(credentials.get(0).get("synthetic"));
@@ -226,6 +277,11 @@ class Telemetry {
         return Map.of("duplicate", false, "eventId", event);
     }
 
+    private boolean hardwareDisabled(String hardware) {
+        return !sql.queryForList("SELECT hardware_id FROM platform_devices WHERE hardware_id IN (?,?,?) AND NOT active",
+                (Object[]) HardwareIds.aliases(hardware)).isEmpty();
+    }
+
     private Map<String,Object> validated(Map<String,Object> body) {
         Map<String,Object> result = new LinkedHashMap<>();
         Map<String,Boolean> availability = new LinkedHashMap<>();
@@ -245,6 +301,7 @@ class Telemetry {
         if (body.get("status") instanceof Map<?,?> input) {
             if (input.containsKey("battery")) status.put("battery", number(input.get("battery"), 0, 100));
             if (input.containsKey("rssi")) status.put("rssi", number(input.get("rssi"), -127, 0));
+            if (ACOUSTIC_PROFILE.equals(input.get("acousticProfile"))) status.put("acousticProfile", ACOUSTIC_PROFILE);
             if (input.get("firmware") instanceof String fw && fw.length() <= 80) status.put("firmware", fw);
         }
         result.put("availability", availability);
@@ -303,9 +360,25 @@ class Telemetry {
     @GetMapping("/machines/{machine}/readings")
     Object history(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                    @PathVariable String machine, @RequestParam(required=false) Instant from,
-                   @RequestParam(required=false) Instant to, @RequestParam(defaultValue="240") int limit) {
+                   @RequestParam(required=false) Instant to, @RequestParam(defaultValue="240") int limit,
+                   @RequestParam(defaultValue="0") int bucketSeconds) {
         data.member(token, company);
         data.machine(company, machine);
+        if (bucketSeconds != 0) {
+            if (from == null || to == null || !to.isAfter(from) || bucketSeconds < 1 || bucketSeconds > 86400
+                    || java.time.Duration.between(from, to).toSeconds() / bucketSeconds > 2000) {
+                throw error(400, "Choose a bounded history range and bucket size");
+            }
+            return sql.queryForList("""
+                SELECT payload FROM (
+                    SELECT payload, measured_at, ROW_NUMBER() OVER (
+                        PARTITION BY TIMESTAMPDIFF(SECOND,?,measured_at) DIV ?
+                        ORDER BY measured_at DESC,event_id DESC) AS position
+                    FROM sensor_readings WHERE company_id=? AND machine_id=? AND measured_at BETWEEN ? AND ?
+                ) sampled WHERE position=1 ORDER BY measured_at
+                """, Timestamp.from(from), bucketSeconds, company, machine, Timestamp.from(from), Timestamp.from(to))
+                    .stream().map(row -> data.parse(row.get("payload"))).toList();
+        }
         return sql.queryForList("""
             SELECT payload FROM sensor_readings WHERE company_id=? AND machine_id=? AND measured_at BETWEEN ? AND ?
             ORDER BY measured_at DESC,event_id DESC LIMIT ?

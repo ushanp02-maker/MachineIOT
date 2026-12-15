@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from analysis import analyze, calibrate
+from historical import historical_baseline
 
 app = FastAPI(title="MachineIOT analysis")
 
@@ -37,3 +38,15 @@ def baseline(batch: Batch):
 @app.post("/analyze", dependencies=[Depends(authenticated)])
 def analysis(batch: Batch):
     return analyze(batch.readings, batch.baseline, batch.thresholds)
+
+
+class HistoricalBatch(Batch):
+    allowDemo: bool = False
+
+
+@app.post("/baseline/historical", dependencies=[Depends(authenticated)])
+def historical(batch: HistoricalBatch):
+    try:
+        return historical_baseline(batch.readings, batch.allowDemo)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error

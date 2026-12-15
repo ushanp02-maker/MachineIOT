@@ -1,106 +1,64 @@
-"""Train/evaluate an optional experimental model with experiment-grouped holdout."""
+"""Evaluate the fixed experimental model against separate synthetic experiments."""
 import argparse
-from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
-import sys
 
-import joblib
 import numpy as np
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix, mean_absolute_error
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 
-from analysis import forecast, series
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from synthetic import generator, reading  # noqa: E402
-
-LABELS = ["healthy", "overheating", "vibration", "sound", "combined"]
-START = datetime(2025, 1, 1, tzinfo=timezone.utc)
-FEATURES = ["temperatureDelta", "vibrationDelta", "acousticDelta", "temperatureSlope", "vibrationSlope", "acousticSlope"]
+from degradation import HORIZON_MINUTES, MODEL_VERSION, characterize, estimate
 
 
-def features(window, baseline):
-    temperature = series(window, "temperatureC")
-    vibration = series(window, "vibrationRms")
-    sound = series(window, "soundRms")
-    data = (temperature, vibration, sound)
-    if any(len(values) < 12 for values in data):
-        return None
-    return [float(values[-1][1] - base) for values, base in zip(data, baseline)] + [
-        float(np.polyfit([(time - values[0][0]) / 60 for time, _ in values], [item for _, item in values], 1)[0])
-        for values in data
-    ]
+def experiment(seed):
+    rng = np.random.default_rng(seed)
+    time = np.arange(-10, HORIZON_MINUTES + 1, dtype=float)
+    slopes = rng.uniform(.04, .48, 3) if seed % 3 else rng.uniform(-.06, .07, 3)
+    offsets = rng.uniform(1.0, 4.5, 3) if seed % 3 else rng.uniform(-.3, .8, 3)
+    latent = offsets + np.outer(time, slopes)
+    observed = latent + rng.normal(0, .22, latent.shape)
+    # Independent ground-truth generator with heterogeneous tolerance and nonlinear damage.
+    future = np.maximum(0, latent[11:] - 1.2)
+    load = .045 * np.mean(future ** 1.75, axis=1) + .029 * np.prod(np.sort(future, axis=1)[:, -2:], axis=1)
+    failures = np.flatnonzero(np.cumsum(load) >= rng.uniform(16, 46))
+    truth = int(failures[0] + 1) if len(failures) else None
+    history = observed[:11]
+    # Intermediate samples are independently measured in the synthetic observation phase.
+    seconds = np.arange(-600, 1, 15, dtype=float)
+    profile = {"mean": 0, "median": 0, "scale": 1}
+    evidence = {}
+    for i in range(3):
+        values = np.interp(seconds / 60, time[:11], history[:, i]) + rng.normal(0, .08, len(seconds))
+        evidence[str(i)] = {**characterize(list(zip(seconds, values)), profile), "available": True, "trendReady": True}
+    return truth, estimate(evidence)["window"]
 
 
-def experiments(count, seed):
-    for run in range(count):
-        rng = generator(seed + run)
-        scenario = LABELS[run % len(LABELS)]
-        baseline = (rng.uniform(31, 52), rng.uniform(.2, .51), rng.uniform(.045, .16))
-        rate = rng.uniform(.65, 1.45)
-        records = [reading("synthetic-experiment", step, scenario, rng, baseline=baseline, rate=rate,
-                           measured=START + timedelta(seconds=step * 5)) for step in range(200)]
-        yield scenario, baseline, records
-
-
-def evaluate_forecast(runs):
-    targets = []
-    estimates = []
-    for scenario, baseline, records in runs:
-        if scenario not in ("combined", "overheating"):
-            continue
-        values = series(records, "temperatureC")
-        upper = baseline[0] + 3
-        crossing = next((time for time, value in values if value >= upper), None)
-        if crossing is None:
-            continue
-        for stop in (24, 36, 48):
-            prefix = values[:stop]
-            truth_minutes = (crossing - prefix[-1][0]) / 60
-            if truth_minutes <= 0:
-                continue
-            prediction = forecast(prefix, upper, prefix[-1][1])
-            targets.append(truth_minutes)
-            estimates.append(prediction.get("minutes"))
-    pairs = [(truth, estimate) for truth, estimate in zip(targets, estimates) if estimate is not None]
-    return {"eligibleWindows": len(targets), "forecastWindows": len(pairs),
-            "maeMinutes": float(mean_absolute_error(*zip(*pairs))) if pairs else None}
+def evaluate(seeds):
+    rows = [experiment(seed) for seed in seeds]
+    truth = [fault is not None for fault, _ in rows]
+    forecast = [window is not None for _, window in rows]
+    precision, recall, f1, _ = precision_recall_fscore_support(truth, forecast, average="binary", zero_division=0)
+    tn, fp, fn, tp = confusion_matrix(truth, forecast, labels=[False, True]).ravel()
+    matched = [(fault, window) for fault, window in rows if fault is not None and window is not None]
+    errors = [abs(fault - (window["fromMinutes"] + window["toMinutes"]) / 2) for fault, window in matched]
+    return {
+        "modelVersion": MODEL_VERSION, "dataSource": "synthetic degradation proxy", "training": "fixed model; no fitting",
+        "experiments": len(rows), "horizonMinutes": HORIZON_MINUTES,
+        "confusionMatrix": [[int(tn), int(fp)], [int(fn), int(tp)]],
+        "precision": precision, "recall": recall, "f1": f1,
+        "falseAlarmRate": float(fp / (tn + fp)) if tn + fp else None,
+        "matchedWindows": len(matched), "midpointMAEMinutes": float(np.mean(errors)) if errors else None,
+        "matchedWindowCoverage": sum(window["fromMinutes"] <= fault <= window["toMinutes"] for fault, window in matched) / len(matched) if matched else None,
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--experiments", type=int, default=100)
-    parser.add_argument("--seed", type=int, default=2107)
+    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.experiments < 50:
-        parser.error("Use at least 50 independent experiments")
-    runs = list(experiments(args.experiments, args.seed))
-    x, y, group = [], [], []
-    for run, (scenario, baseline, records) in enumerate(runs):
-        for stop in (24, 42, 63, 84):
-            x.append(features(records[max(0, stop - 36):stop], baseline))
-            y.append(scenario)
-            group.append(run)
-    x, y, group = np.array(x), np.array(y), np.array(group)
-    train, test = next(GroupShuffleSplit(test_size=.25, random_state=args.seed).split(x, y, group))
-    model = RandomForestClassifier(n_estimators=150, min_samples_leaf=3, random_state=args.seed)
-    model.fit(x[train], y[train])
-    predicted = model.predict(x[test])
-    metadata = {
-        "modelVersion": "synthetic-rf-1.0", "dataSource": "synthetic-only", "experimental": True,
-        "seed": args.seed, "features": FEATURES, "labels": LABELS,
-        "trainExperiments": len(set(group[train])), "testExperiments": len(set(group[test])),
-        "classification": classification_report(y[test], predicted, labels=LABELS, output_dict=True, zero_division=0),
-        "confusionMatrix": confusion_matrix(y[test], predicted, labels=LABELS).tolist(),
-        "forecastEvaluation": evaluate_forecast([runs[i] for i in sorted(set(group[test]))]),
-    }
     args.output.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, args.output / "synthetic-rf.joblib")
-    (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    print(json.dumps(metadata, indent=2))
+    result = evaluate(range(1000, 1120))
+    (args.output / "model-metadata.synthetic.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,8 @@ The frontend uses `/api` through the Vite development proxy. Production should s
 
 A claim code expires in 15 minutes and becomes unusable on success. Save the returned credential securely. Disabling or revoking a device invalidates its previous credential.
 
+Physical ESP32 identifiers use `ESP32-` followed by 12 uppercase hexadecimal Wi-Fi station MAC digits in network order. Claim and platform inventory operations also accept colon-separated station MACs and the previous sketch's byte-reversed 12-digit eFuse encoding. Custom identifiers are preserved. The hardware identifier is metadata, separate from the application UUID and issued credential. Source provenance comes from the registered device. Calibration and forecasting use readings from the same source as that assigned device.
+
 ```json
 {
   "deviceId": "9b3d8058-9cbc-438a-ba62-eb758fce1774",
@@ -46,3 +48,6 @@ A claim code expires in 15 minutes and becomes unusable on success. Save the ret
 Omit sensor groups and individual features that were unavailable. The server derives availability and synthetic provenance. Vibration acceleration and RMS use m/s² with per-window static gravity removed, gyro uses degrees per second, frequencies and spectral centroid use Hz, and crest factor is dimensionless. Temperature uses Celsius with optional change in Celsius per minute. Sound RMS and peak are relative full-scale linear amplitudes from 0 to 1. Band energy is relative squared amplitude. Battery percentage is optional and valid only with measurement hardware. RSSI uses dBm. New shapes should increment the schema version collaboratively.
 
 `GET /devices/{id}/connections` lists connection-state transitions. `GET /reports/hourly?machine={id}` lists persisted hourly aggregates by data source. Platform operators can register and administratively disable a hardware identifier with `POST /platform/devices`. This keeps hardware inventory separate from company pairing and data access.
+
+
+Platform administrators can transfer released physical hardware using `POST /api/platform/devices/transfer` with `sourceDeviceId` and `targetDeviceId`. The source company must first disable the physical device, and the destination must be a different active company with a new unpaired physical device record. The operation moves only the hardware registration and invalidates both claim codes and credentials. The destination administrator issues a new claim code after transfer. Historical readings and assignments stay with their original tenant.

@@ -1,0 +1,39 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:background="#F1F4F8">
+    <LinearLayout android:orientation="vertical" android:padding="20dp"
+        android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/app_name" android:textStyle="bold" android:textSize="26sp" android:textColor="#172A46"/>
+        <TextView style="@style/SectionTitle" android:text="Bluetooth connection"/>
+        <TextView android:id="@+id/connection" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:paddingTop="8dp" android:text="Disconnected"/>
+        <Spinner android:id="@+id/devices" android:layout_width="match_parent" android:layout_height="56dp"
+            android:contentDescription="Paired Bluetooth device"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/connect" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="Connect"/>
+            <Button android:id="@+id/disconnect" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="Disconnect"/>
+        </LinearLayout>
+        <Button android:id="@+id/pairSettings" android:layout_width="match_parent" android:layout_height="52dp" android:text="Bluetooth settings"/>
+        <Button android:id="@+id/arm" android:layout_width="match_parent" android:layout_height="52dp" android:text="Enable outputs"/>
+        <TextView android:id="@+id/motor1Title" style="@style/SectionTitle" android:text="Motor 1 Speed"/>
+        <TextView android:id="@+id/motor1Value" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0% confirmed setting"/>
+        <SeekBar android:id="@+id/motor1" style="@style/ControlSlider" android:contentDescription="Motor 1 speed setting"/>
+        <Button android:id="@+id/motor1Off" android:layout_width="match_parent" android:layout_height="48dp" android:text="Stop motor 1"/>
+        <TextView android:id="@+id/motor2Title" style="@style/SectionTitle" android:text="Motor 2 Speed"/>
+        <TextView android:id="@+id/motor2Value" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0% confirmed setting"/>
+        <SeekBar android:id="@+id/motor2" style="@style/ControlSlider" android:contentDescription="Motor 2 speed setting"/>
+        <Button android:id="@+id/motor2Off" android:layout_width="match_parent" android:layout_height="48dp" android:text="Stop motor 2"/>
+        <TextView android:id="@+id/heatTitle" style="@style/SectionTitle" android:text="Peltier Heating Power"/>
+        <TextView android:id="@+id/heatValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0% confirmed setting"/>
+        <SeekBar android:id="@+id/heat" style="@style/ControlSlider" android:contentDescription="Peltier heating power setting"/>
+        <Button android:id="@+id/heatOff" android:layout_width="match_parent" android:layout_height="48dp" android:text="Peltier off"/>
+        <TextView android:id="@+id/heatNotice" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:text="Firmware limits heating power and run time."/>
+        <Button android:id="@+id/stop" android:layout_width="match_parent" android:layout_height="64dp"
+            android:layout_marginTop="18dp" android:backgroundTint="#A72435" android:textColor="#FFFFFF" android:textStyle="bold"
+            android:text="EMERGENCY STOP"/>
+        <TextView android:id="@+id/stopNotice" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="8dp" android:accessibilityLiveRegion="assertive"/>
+    </LinearLayout>
+</ScrollView>
