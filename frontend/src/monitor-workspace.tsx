@@ -6,6 +6,7 @@ import { Chart, download, merge, PredictionList, RiskSummary, useLive } from './
 import { api } from './api'
 import { HealthHistoryPanel } from './HealthHistoryPanel'
 import { SensorDataQualityPanel } from './SensorDataQualityPanel'
+import { FaultFrequencyPanel } from './FaultFrequencyPanel'
 
 export const ranges = [
   { label: 'Live', seconds: 900 }, { label: '15 minutes', seconds: 900 },
@@ -186,6 +187,12 @@ export function History({ company }: { company: Membership }) {
         }))} columns={[[ 'time_at','Measured'],['temperature','Temperature (°C)'],['vibration','Vibration (m/s² RMS)'],['acoustic','Acoustic (relative RMS)'],['source','Source']]} />
       </Panel>
       <Panel title="Detected fault events"><Records rows={faults.data || []} columns={[[ 'condition_name','Condition'],['created_at','Detected']]} /></Panel>
+      {!faults.loading && !faults.error && faults.data && (
+        <FaultFrequencyPanel
+          key={machine.id}
+          rows={faults.data}
+        />
+      )}
       {!predictions.loading && !predictions.error && predictions.data && (
         <HealthHistoryPanel
           predictions={predictions.data}
