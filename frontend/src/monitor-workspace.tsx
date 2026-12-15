@@ -5,11 +5,13 @@ import { Action, Badge, Empty, ErrorBox, Page, Panel, Records, useData } from '.
 import { Chart, download, merge, PredictionList, RiskSummary, useLive } from './monitor'
 import { api } from './api'
 import { HealthHistoryPanel } from './HealthHistoryPanel'
+import { SensorDataQualityPanel } from './SensorDataQualityPanel'
 
 export const ranges = [
   { label: 'Live', seconds: 900 }, { label: '15 minutes', seconds: 900 },
   { label: '1 hour', seconds: 3600 }, { label: '24 hours', seconds: 86400 },
   { label: '7 days', seconds: 604800 },
+  { label: '14 days', seconds: 1209600 },
 ]
 
 export function readingPath(machine: string, seconds: number, now: number) {
@@ -118,6 +120,14 @@ export function Dashboard({ company }: { company: Membership }) {
         </div>
       })}</div>
       <Trend {...trend} readings={readings} baseline={baseline.data} />
+      {!trend.history.loading && !trend.history.error && (
+        <SensorDataQualityPanel
+          readings={readings}
+          machineId={machine.id}
+          synthetic={Boolean(machine.synthetic)}
+          rangeLabel={ranges[trend.range].label}
+        />
+      )}
       <Panel title="Machine baseline and condition" action={<Link className="button secondary small" to={'/calibration?machine=' + machine.id}>Manage baseline</Link>}>
         <div className="callout">
           <p><Badge>{baselineState === 'Baseline ready' && showScore && prediction?.result.healthScore != null ? 'Monitoring' : baselineState}</Badge> {baseline.data?.mode}</p>
