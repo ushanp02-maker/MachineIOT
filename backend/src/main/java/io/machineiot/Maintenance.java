@@ -79,6 +79,102 @@ class Maintenance {
         data.audit(company, token.getUid(), "TASK_UPDATED", task);
     }
 
+    private void requireEditableTask(String company, String task) {
+        var existing = data.one("""
+            SELECT status FROM maintenance_tasks
+            WHERE company_id=? AND id=? FOR UPDATE
+            """, company, task);
+
+        if ("COMPLETED".equals(existing.get("status"))) {
+            throw error(409, "Completed tasks cannot be modified");
+        }
+
+        var records = sql.queryForList("""
+            SELECT id FROM maintenance_records
+            WHERE company_id=? AND task_id=? LIMIT 1
+            """, company, task);
+
+        if (!records.isEmpty()) {
+            throw error(409, "Tasks with maintenance history cannot be modified");
+        }
+    }
+
+    @PatchMapping("/tasks/{task}/details")
+    @Transactional
+    void editTask(
+            @AuthenticationPrincipal FirebaseToken token,
+            @RequestHeader("X-Company") String company,
+            @PathVariable String task,
+            @RequestBody Map<String,Object> body) {
+
+        data.member(token, company, "ADMIN");
+        requireEditableTask(company, task);
+
+        String machine = field(body, "machineId", 36);
+        data.machine(company, machine);
+
+        String title = field(body, "title", 160);
+        String priority = field(body, "priority", 16);
+
+        if (!Set.of("LOW", "NORMAL", "HIGH", "URGENT").contains(priority)) {
+            throw error(400, "Invalid priority");
+        }
+
+        String assignee = body.get("assignee") instanceof String uid
+                && !uid.isBlank() ? uid : null;
+
+        if (assignee != null) {
+            data.one("""
+                SELECT m.uid FROM company_memberships m
+                JOIN users u ON u.uid=m.uid
+                WHERE m.company_id=? AND m.uid=?
+                AND m.role IN ('TECHNICIAN','ADMIN')
+                AND m.active AND u.active
+                """, company, assignee);
+        }
+
+        LocalDate due = null;
+
+        if (body.get("dueDate") instanceof String value
+                && !value.isEmpty()) {
+            try {
+                due = LocalDate.parse(value);
+            } catch (RuntimeException e) {
+                throw error(400, "Invalid due date");
+            }
+        }
+
+        sql.update("""
+            UPDATE maintenance_tasks
+            SET machine_id=?, title=?, priority=?,
+                due_date=?, assignee=?
+            WHERE company_id=? AND id=?
+            """, machine, title, priority,
+                 due, assignee, company, task);
+
+        data.audit(company, token.getUid(), "TASK_EDITED", task);
+    }
+
+    @DeleteMapping("/tasks/{task}")
+    @Transactional
+    void deleteTask(
+            @AuthenticationPrincipal FirebaseToken token,
+            @RequestHeader("X-Company") String company,
+            @PathVariable String task) {
+
+        data.member(token, company, "ADMIN");
+        requireEditableTask(company, task);
+
+        if (sql.update("""
+            DELETE FROM maintenance_tasks
+            WHERE company_id=? AND id=?
+            """, company, task) != 1) {
+            throw error(404, "Task not found");
+        }
+
+        data.audit(company, token.getUid(), "TASK_DELETED", task);
+    }
+
     @GetMapping("/records")
     Object records(@AuthenticationPrincipal FirebaseToken token, @RequestHeader("X-Company") String company,
                    @RequestParam(defaultValue="") String machine) {
