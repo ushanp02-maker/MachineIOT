@@ -5,8 +5,11 @@ export type Machine = {
   id: string; name: string; type: string; details: RecordRow; device_id?: string
   device_active?: boolean; last_seen?: string; last_measurement?: string; assigned_at?: string; synthetic?: boolean
 }
+export const ACOUSTIC_PROFILE = "inmp441-stereo-24-v1"
+
 export type Reading = {
   eventId: string; machineId: string; deviceId: string; measuredAt: string; synthetic: boolean
+  status?: { acousticProfile?: string }
   temperature?: { temperatureC?: number }; vibration?: { vibrationRms?: number }; sound?: { soundRms?: number }
 }
 export type FaultRisk = {
@@ -16,11 +19,11 @@ export type FaultRisk = {
 export type BaselineProfile = { median: number; lower?: number; p05: number; upper: number; count: number }
 export type BaselineSummary = {
   state: string; mode?: string; completedAt?: string
-  statistics?: { baselineVersion?: string; profiles: Record<string, BaselineProfile> }
+  statistics?: { baselineVersion?: string; acousticProfile?: string; profiles: Record<string, BaselineProfile> }
 }
 export type Prediction = { id: string; machine_id: string; name: string; created_at: string; result: {
   condition: string; healthScore: number | null; suspected: string[]; actions: string[]
-  dataSource: string; modelVersion: string; evidence: RecordRow; faultRisk?: FaultRisk; scoreExplanation?: string
+  dataSource: string; modelVersion: string; evidence: RecordRow; faultRisk?: FaultRisk; scoreExplanation?: string; acousticProfile?: string
 }}
 export const metrics = [
   { id: 'temperature', title: 'Temperature', field: 'temperatureC', unit: '°C', color: '#EF4444' },
@@ -31,7 +34,11 @@ export const metrics = [
 export function value(reading: Reading, metric: typeof metrics[number]) {
   if (metric.id === 'temperature') return reading.temperature?.temperatureC
   if (metric.id === 'vibration') return reading.vibration?.vibrationRms
-  return reading.sound?.soundRms
+  return usesCurrentAcoustics(reading) ? reading.sound?.soundRms : undefined
+}
+
+export function usesCurrentAcoustics(reading: Reading) {
+  return reading.synthetic || reading.status?.acousticProfile === ACOUSTIC_PROFILE
 }
 
 function asUtc(input: string) {

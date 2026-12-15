@@ -14,11 +14,18 @@ METRICS = {
 }
 MIN_SAMPLES = max(6, int(os.getenv("BASELINE_MIN_SAMPLES", "12")))
 MIN_BASELINE_SECONDS = max(0, int(os.getenv("BASELINE_MIN_SECONDS", "55")))
-BASELINE_VERSION = "robust-1"
+BASELINE_VERSION = "robust-2"
+ACOUSTIC_PROFILE = "inmp441-stereo-24-v1"
 HORIZON_MINUTES = 24 * 60
 
 
+def current_acoustics(row):
+    return row.get("synthetic") is True or (row.get("status") or {}).get("acousticProfile") == ACOUSTIC_PROFILE
+
+
 def measured(row, metric):
+    if metric == "soundRms" and not current_acoustics(row):
+        return None
     group = row.get(METRICS[metric][0])
     value = group.get(metric) if isinstance(group, dict) else None
     if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value):
@@ -77,12 +84,13 @@ def calibrate(readings):
             features.append(values)
     frequencies = {}
     for group in ("vibration", "sound"):
-        values = [r.get(group, {}).get("frequencyHz") for r in readings]
+        values = [r.get(group, {}).get("frequencyHz") for r in readings if group != "sound" or current_acoustics(r)]
         values = [v for v in values if isinstance(v, (int, float))]
         if values:
             frequencies[group] = float(np.median(values))
     return {"profiles": profiles, "axes": axes, "samples": features[-500:], "medianFrequencyHz": frequencies,
             "dataSource": next(iter(batch_sources)), "baselineVersion": BASELINE_VERSION,
+            **({"acousticProfile": ACOUSTIC_PROFILE} if "soundRms" in profiles and "device" in batch_sources else {}),
             "learningStart": min(row["measuredAt"] for row in readings),
             "learningEnd": max(row["measuredAt"] for row in readings)}
 
@@ -98,6 +106,10 @@ def analyze(readings, baseline, thresholds):
         return result
     current = readings[-1]
     profiles = baseline["profiles"] if baseline else {}
+    if result["dataSource"] == "device":
+        result["acousticProfile"] = ACOUSTIC_PROFILE
+        if not baseline or baseline.get("acousticProfile") != ACOUSTIC_PROFILE:
+            profiles = {key: profile for key, profile in profiles.items() if key != "soundRms"}
     required = profiles.keys()
     if required and all(measured(current, metric) is None for metric in required):
         if not baseline:

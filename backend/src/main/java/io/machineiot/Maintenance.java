@@ -133,7 +133,8 @@ class Maintenance {
         data.machine(company, machine);
         return sql.queryForList("""
             SELECT hour_start,source,samples,temperature_total/NULLIF(temperature_count,0) AS mean_temperature,
-            vibration_total/NULLIF(vibration_count,0) AS mean_vibration,sound_total/NULLIF(sound_count,0) AS mean_sound
+            vibration_total/NULLIF(vibration_count,0) AS mean_vibration,CASE WHEN source='synthetic' THEN sound_total/NULLIF(sound_count,0)
+                 ELSE qualified_sound_total/NULLIF(qualified_sound_count,0) END AS mean_sound
             FROM telemetry_hourly WHERE company_id=? AND machine_id=? ORDER BY hour_start DESC LIMIT 168
             """, company, machine);
     }

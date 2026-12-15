@@ -20,7 +20,7 @@ def test_baseline_requires_observation_duration_and_rejects_drift():
         calibrate(samples(11))
     with pytest.raises(ValueError, match="drift"):
         calibrate(samples(30, 1))
-    assert calibrate(samples(20))["baselineVersion"] == "robust-1"
+    assert calibrate(samples(20))["baselineVersion"] == "robust-2"
 
 
 def test_missing_sensor_and_single_sensor_assessment():
@@ -61,3 +61,19 @@ def test_source_mismatch_and_mixed_calibration():
     assert analyze(physical, calibrate(synthetic), {})["healthScore"] is None
     assert analyze([*synthetic, *physical], calibrate(physical), {})["dataSource"] == "mixed"
     assert analyze(physical, calibrate(physical), {})["condition"] == "Normal"
+
+
+def test_corrected_acoustics_do_not_mix_with_legacy_capture_or_baselines():
+    from analysis import ACOUSTIC_PROFILE
+
+    legacy = [{**row, "synthetic": False, "sound": {"soundRms": 2e-10}} for row in samples(20)]
+    corrected = [{**row, "status": {"acousticProfile": ACOUSTIC_PROFILE}, "sound": {"soundRms": .05}}
+                 for row in legacy]
+    baseline = calibrate(legacy[:5] + corrected[5:])
+    assert baseline["profiles"]["soundRms"]["count"] == 15
+    assert baseline["profiles"]["soundRms"]["median"] == .05
+    assert baseline["acousticProfile"] == ACOUSTIC_PROFILE
+    assert "soundRms" not in calibrate(legacy)["profiles"]
+    old_baseline = {**baseline, "acousticProfile": None}
+    assert "soundRms" not in analyze(corrected, old_baseline, {})["evidence"]
+    assert analyze(corrected, baseline, {})["evidence"]["soundRms"]["available"]

@@ -21,6 +21,7 @@ import static io.machineiot.Data.*;
 @RestController
 @RequestMapping("/api")
 class Telemetry {
+    static final String ACOUSTIC_PROFILE = "inmp441-stereo-24-v1";
     private static final Map<String, Set<String>> FEATURES = Map.of(
             "temperature", Set.of("temperatureC", "averageC", "minC", "maxC", "rateCPerMinute"),
             "vibration", Set.of("vibrationRms", "x", "y", "z", "peak", "frequencyHz", "crestFactor", "gyroX", "gyroY", "gyroZ"),
@@ -300,6 +301,7 @@ class Telemetry {
         if (body.get("status") instanceof Map<?,?> input) {
             if (input.containsKey("battery")) status.put("battery", number(input.get("battery"), 0, 100));
             if (input.containsKey("rssi")) status.put("rssi", number(input.get("rssi"), -127, 0));
+            if (ACOUSTIC_PROFILE.equals(input.get("acousticProfile"))) status.put("acousticProfile", ACOUSTIC_PROFILE);
             if (input.get("firmware") instanceof String fw && fw.length() <= 80) status.put("firmware", fw);
         }
         result.put("availability", availability);

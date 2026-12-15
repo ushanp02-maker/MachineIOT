@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { machineStatus, metrics, value, type Machine, type Reading } from './domain'
+import { ACOUSTIC_PROFILE, machineStatus, metrics, value, type Machine, type Reading } from './domain'
 
 describe('machine monitoring', () => {
   const machine: Machine = { id: 'm', name: 'Pump', type: 'Pump', details: {}, device_id: 'd' }
@@ -7,6 +7,12 @@ describe('machine monitoring', () => {
   it('distinguishes zero from an unavailable sensor', () => {
     expect(value(reading, metrics[0])).toBe(0)
     expect(value(reading, metrics[2])).toBeUndefined()
+  })
+  it('keeps legacy physical acoustics out of the corrected series', () => {
+    const legacy: Reading = { ...reading, synthetic: false, sound: { soundRms: 2e-10 } }
+    expect(value(legacy, metrics[2])).toBeUndefined()
+    expect(value({ ...legacy, status: { acousticProfile: ACOUSTIC_PROFILE }, sound: { soundRms: .05 } }, metrics[2])).toBe(.05)
+    expect(value({ ...legacy, synthetic: true }, metrics[2])).toBe(2e-10)
   })
   it('allows vibration-only commissioning', () => {
     const partial = { ...reading, temperature: undefined }

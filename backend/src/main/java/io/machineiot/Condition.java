@@ -60,7 +60,10 @@ class Condition {
             var samples = calibrationReadings(company, session.get("id").toString());
             Map<String, Object> progress = new LinkedHashMap<>();
             for (var metric : Map.of("temperature", "temperatureC", "vibration", "vibrationRms", "sound", "soundRms").entrySet()) {
-                var times = samples.stream().filter(sample -> sample.get(metric.getKey()) instanceof Map<?,?> group
+                var times = samples.stream().filter(sample -> !metric.getKey().equals("sound")
+                        || Boolean.TRUE.equals(sample.get("synthetic"))
+                        || sample.get("status") instanceof Map<?,?> status && Telemetry.ACOUSTIC_PROFILE.equals(status.get("acousticProfile")))
+                        .filter(sample -> sample.get(metric.getKey()) instanceof Map<?,?> group
                         && group.get(metric.getValue()) instanceof Number)
                         .map(sample -> java.time.Instant.parse(sample.get("measuredAt").toString())).distinct().sorted().toList();
                 long seconds = times.isEmpty() ? 0 : Duration.between(times.get(0), times.get(times.size() - 1)).toSeconds();
@@ -105,13 +108,17 @@ class Condition {
                 SELECT r.id FROM maintenance_records r JOIN maintenance_tasks t ON t.company_id=r.company_id AND t.id=r.task_id
                 WHERE r.company_id=? AND t.machine_id=? AND r.created_at>? LIMIT 1
                 """, company, machine, value.get("created_at"));
-            if (!learning && (!maintenance.isEmpty() || (row.get("device_id") != null &&
+            var statistics = data.parse(value.get("statistics"));
+            boolean legacyAcoustic = !enabled(row.get("synthetic"))
+                    && statistics.get("profiles") instanceof Map<?,?> profiles && profiles.containsKey("soundRms")
+                    && !Telemetry.ACOUSTIC_PROFILE.equals(statistics.get("acousticProfile"));
+            if (!learning && (legacyAcoustic || !maintenance.isEmpty() || (row.get("device_id") != null &&
                     !Objects.equals(row.get("device_id"), value.get("device_id"))))) {
                 result.put("state", "Recalibration required");
             }
             result.put("mode", value.get("mode"));
             result.put("completedAt", value.get("created_at"));
-            result.put("statistics", data.parse(value.get("statistics")));
+            result.put("statistics", statistics);
         });
         return result;
     }

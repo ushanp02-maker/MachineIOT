@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { clock, machineStatus, metrics, value, type BaselineSummary, type Machine, type Membership, type Prediction, type Reading, type RecordRow } from './domain'
+import { ACOUSTIC_PROFILE, clock, machineStatus, metrics, usesCurrentAcoustics, value, type BaselineSummary, type Machine, type Membership, type Prediction, type Reading, type RecordRow } from './domain'
 import { Action, Badge, Empty, ErrorBox, Page, Panel, Records, useData } from './ui'
 import { Chart, download, merge, PredictionList, RiskSummary, useLive } from './monitor'
 import { api } from './api'
@@ -46,7 +46,11 @@ function Trend({ readings, baseline, selected, range, setSelected, setRange }: {
   setSelected: (value: number) => void; setRange: (value: number) => void
 }) {
   const metric = metrics[selected]
-  const profile = baseline?.statistics?.profiles[metric.field]
+  const stats = baseline?.statistics
+  const hasSyntheticHistory = readings.length > 0 && readings.every(reading => reading.synthetic)
+  const profile = metric.id !== 'sound' || hasSyntheticHistory || stats?.acousticProfile === ACOUSTIC_PROFILE
+    ? stats?.profiles[metric.field] : undefined
+  const hasLegacyAcoustic = metric.id === 'sound' && readings.some(reading => reading.sound && !usesCurrentAcoustics(reading))
   return <Panel title="Parameter trend" subtitle={profile ? 'Green shading shows the learned normal range. The dashed line is the baseline median.' : 'Actual measurements from the selected time range.'}>
     <div className="chart-toolbar">
       <div className="tabs" aria-label="Sensor parameter">{metrics.map((entry, index) =>
@@ -56,6 +60,7 @@ function Trend({ readings, baseline, selected, range, setSelected, setRange }: {
       </select></label>
     </div>
     <p className="chart-label">{metric.title} · {metric.unit}</p>
+    {hasLegacyAcoustic && <p className="callout">Legacy acoustic readings are retained in exports and excluded from this trend.</p>}
     <Chart readings={readings} metric={metric} baseline={profile} />
   </Panel>
 }
@@ -85,7 +90,9 @@ export function Dashboard({ company }: { company: Membership }) {
   const { live, connected } = useLive(id)
   const latest = machine?.device_id ? live[machine.device_id]?.latest : undefined
   const source = machine?.synthetic ? 'synthetic' : 'device'
-  const prediction = predictions.data?.find(item => item.result.dataSource === source)
+  const prediction = predictions.data?.find(item => item.result.dataSource === source &&
+    (source === 'synthetic' || item.result.acousticProfile === ACOUSTIC_PROFILE ||
+      (item.result.evidence.soundRms as { available?: boolean } | undefined)?.available !== true))
   const readings = merge(trend.history.data, latest?.machineId === machine?.id ? latest : undefined)
     .filter(reading => reading.synthetic === Boolean(machine?.synthetic))
   const assigned = machine?.assigned_at
@@ -123,6 +130,9 @@ export function Dashboard({ company }: { company: Membership }) {
           {baseline.data?.completedAt && <small>Approved {clock(baseline.data.completedAt)} · {baseline.data.statistics?.baselineVersion || 'Legacy baseline'}</small>}
           {!!baseline.data?.statistics && <ul>{metrics.map(metric => {
             const profile = baseline.data?.statistics?.profiles[metric.field]
+            if (profile && metric.id === 'sound' && !machine.synthetic && baseline.data?.statistics?.acousticProfile !== ACOUSTIC_PROFILE) {
+              return <li key={metric.field}>Acoustic baseline is legacy. Collect a new baseline to compare corrected readings.</li>
+            }
             return profile && <li key={metric.field}>{metric.title}: median {profile.median.toFixed(2)} {metric.unit} ({profile.count} samples)</li>
           })}</ul>}
           {showScore && prediction?.result.healthScore != null && <p><strong>Health {prediction.result.healthScore}/100</strong> · {prediction.result.scoreExplanation || 'Experimental estimate from recorded deviations.'}</p>}
@@ -170,7 +180,7 @@ export function History({ company }: { company: Membership }) {
           id: reading.eventId, time_at: reading.measuredAt,
           temperature: value(reading, metrics[0]) ?? 'Unavailable',
           vibration: value(reading, metrics[1]) ?? 'Unavailable',
-          acoustic: value(reading, metrics[2]) ?? 'Unavailable',
+          acoustic: value(reading, metrics[2]) ?? (reading.sound && !usesCurrentAcoustics(reading) ? 'Legacy (export only)' : 'Unavailable'),
           source: reading.synthetic ? 'Synthetic' : 'Physical',
         }))} columns={[[ 'time_at','Measured'],['temperature','Temperature (°C)'],['vibration','Vibration (m/s² RMS)'],['acoustic','Acoustic (relative RMS)'],['source','Source']]} />
       </Panel>

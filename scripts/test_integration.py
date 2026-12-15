@@ -232,3 +232,38 @@ def test_physical_transfer_reserves_hardware_for_destination(context):
     target_events = request("/machines/" + target_machine + "/readings", target_admin, target_company)
     assert original["eventId"] in {event["eventId"] for event in source_events}
     assert {event["eventId"] for event in target_events} == {received["eventId"]}
+
+
+def test_acoustic_profile_is_archived_and_legacy_is_excluded_from_hourly_mean(context):
+    _, admin, _, company, _, _, _ = context
+    machine = request("/machines", admin, company, {"name": "Microphone upgrade", "type": "Pump"})["id"]
+    registration = request("/devices", admin, company, {"name": "Acoustic test monitor"})
+    device = registration["id"]
+    claim = request("/iot/claim", body={"deviceId": device, "code": registration["code"],
+                                      "hardwareId": "audio-test-" + uuid.uuid4().hex})
+    request("/devices/" + device, admin, company, {"machineId": machine}, "PATCH")
+    rng = generator(31)
+    def publish(seq, rms, profile=None):
+        payload = reading(device, seq, "healthy", rng)
+        payload["sound"] = {"soundRms": rms}
+        if profile:
+            payload.setdefault("status", {})["acousticProfile"] = profile
+        request("/iot/telemetry", claim["credential"], body=payload)
+        return payload["eventId"]
+
+    legacy = publish(1, 2e-10)
+    corrected = publish(2, .05, "inmp441-stereo-24-v1")
+    rows = {row["eventId"]: row for row in request(f"/machines/{machine}/readings", admin, company)}
+    assert rows[legacy]["sound"]["soundRms"] == 2e-10
+    assert "acousticProfile" not in rows[legacy]["status"]
+    assert rows[corrected]["status"]["acousticProfile"] == "inmp441-stereo-24-v1"
+    if os.getenv("RUN_FAST_ROLLUP_TEST") == "1":
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            buckets = request("/reports/hourly?machine=" + machine, admin, company)
+            if any(bucket["mean_sound"] is not None for bucket in buckets):
+                assert [bucket["mean_sound"] for bucket in buckets if bucket["mean_sound"] is not None] == [pytest.approx(.05)]
+                break
+            time.sleep(1)
+        else:
+            pytest.fail("Corrected acoustic rollup was not produced")

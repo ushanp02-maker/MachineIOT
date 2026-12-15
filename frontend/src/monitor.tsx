@@ -4,7 +4,7 @@ import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, Cpu, Gauge, Plus,
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { onValue, ref } from 'firebase/database'
 import { api, realtime } from './api'
-import { clock, machineStatus, metrics, value, type BaselineProfile, type FaultRisk, type Machine, type Membership, type Prediction, type Reading } from './domain'
+import { ACOUSTIC_PROFILE, clock, machineStatus, metrics, value, type BaselineProfile, type FaultRisk, type Machine, type Membership, type Prediction, type Reading } from './domain'
 import { Action, ActionForm, Badge, Empty, ErrorBox, Field, Page, Panel, useData } from './ui'
 
 export function useLive(company: string) {
@@ -263,6 +263,9 @@ export function PredictionList({ predictions }: { predictions: Prediction[] }) {
     {!predictions.length ? <Empty>No predictions have been recorded.</Empty> :
       <div className="prediction-list">{predictions.map(p => <details key={p.id}><summary><span><strong>{p.name}</strong><small>{clock(p.created_at)} · {p.result.dataSource} · {p.result.modelVersion}</small></span><Badge>{p.result.condition}</Badge></summary>
         <div className="prediction-body"><RiskSummary risk={p.result.faultRisk} />
+          {p.result.dataSource === 'device' && p.result.acousticProfile !== ACOUSTIC_PROFILE &&
+            (p.result.evidence.soundRms as { available?: boolean } | undefined)?.available &&
+            <p>Historical assessment used legacy acoustic measurements.</p>}
           {p.result.suspected.length > 0 && <p>{p.result.suspected.join(' · ')}</p>}
           {p.result.actions.map(action => <p key={action}>{action}</p>)}
           {Object.entries(p.result.evidence).map(([key, detail]) => {

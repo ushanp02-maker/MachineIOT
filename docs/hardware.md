@@ -96,3 +96,11 @@ The setup portal uses plain HTTP inside the protected access point. Keep its tem
 | Revocation and identical builds | Revoke a credential and verify readings stop until re-pairing. Flash the same binary on a second board and verify independent hotspot passwords, identities and registrations. |
 
 Arduino compilation and automated software tests are separate from these bench checks. Actual wireless range, power-cycle behavior, sensor response and continuous telemetry still require physical verification.
+
+### INMP441 acoustic upgrade
+
+The `monitoring-0.6` firmware reads stereo Philips I²S at 16 kHz and selects channel 1 for the verified L/R-to-GND wiring. It removes pending DMA audio before collecting 4,000 fresh frames. RMS and peak use the full DC-corrected 250 ms window. Dominant frequency uses a centered 512-sample Hann window. The serial output reports both channels' signed 24-bit ranges and capture status. The second slot may be constant zero. A constant selected slot or incomplete capture is unavailable. Quiet audio can still be reported when the selected slot has measurable variation.
+
+Corrected readings carry `status.acousticProfile=inmp441-stereo-24-v1`. Unmarked physical acoustic readings remain in raw history and exports. Current charts, physical acoustic hourly averages and analysis exclude them. Existing approved acoustic baselines need a fresh learning session after upgrading. Temperature and vibration profiles can still be used.
+
+Upload with flash erase disabled. On your hardware, compare the two printed channel ranges and RMS against the diagnostic sketch with the same sound source. Confirm acoustic telemetry arrives and learn a new baseline at normal operating load. RMS and peak are relative full-scale amplitudes.
