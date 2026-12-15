@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getSensorDataQuality } from './sensorDataQuality'
-import type { Reading } from './domain'
+import { ACOUSTIC_PROFILE, type Reading } from './domain'
 
 function reading(
   id: string,
@@ -12,6 +12,7 @@ function reading(
     deviceId: 'device-1',
     measuredAt: '2026-12-15T10:00:00Z',
     synthetic: false,
+    status: { acousticProfile: ACOUSTIC_PROFILE },
     temperature: { temperatureC: 35 },
     vibration: { vibrationRms: 2 },
     sound: { soundRms: 0.5 },
@@ -113,6 +114,12 @@ describe('Sensor data quality', () => {
     expect(result.sensors[0].completeness).toBe(100)
     expect(result.sensors[1].completeness).toBe(100)
     expect(result.sensors[2].completeness).toBe(50)
+  })
+
+  it('treats legacy physical audio as unavailable', () => {
+    const result = quality([reading('legacy', { status: undefined }), reading('corrected')])
+    expect(result.sensors[2].completeness).toBe(50)
+    expect(result.validValues).toBe(5)
   })
 
   it('accepts zero as a valid numeric value', () => {

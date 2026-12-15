@@ -274,8 +274,9 @@ class Maintenance {
                         '$.temperature.temperatureC')) AS DECIMAL(14,6)) AS temp,
                     CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,
                         '$.vibration.vibrationRms')) AS DECIMAL(14,6)) AS vib,
-                    CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,
-                        '$.sound.soundRms')) AS DECIMAL(14,6)) AS snd
+                    CASE WHEN synthetic OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status.acousticProfile'))=?
+                        THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.sound.soundRms')) AS DECIMAL(14,6))
+                    END AS snd
                 FROM sensor_readings
                 WHERE company_id=?
                     AND measured_at>=?
@@ -309,7 +310,7 @@ class Maintenance {
                 AND (?='' OR m.id=?)
             GROUP BY m.id,m.name,m.type
             ORDER BY m.name
-            """, company, lower, upper, machine, machine,
+            """, Telemetry.ACOUSTIC_PROFILE, company, lower, upper, machine, machine,
                  company, machine, machine);
 
         for (var row : rows) {
