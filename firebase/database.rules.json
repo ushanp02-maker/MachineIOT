@@ -4,8 +4,18 @@
     ".write": false,
     "companies": {
       "$company": {
-        ".read": "auth != null && auth.token.email_verified == true && root.child('access').child($company).child(auth.uid).val() > now"
+        "devices": {
+          ".read": "auth != null && auth.token.email_verified == true && root.child('access').child($company).child(auth.uid).val() > now"
+        }
       }
+    },
+    "archive": {
+      ".read": false,
+      ".write": false
+    },
+    "access": {
+      ".read": false,
+      ".write": false
     }
   }
 }

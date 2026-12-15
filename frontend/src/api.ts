@@ -2,13 +2,22 @@ import { initializeApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth } from 'firebase/auth'
 import { connectDatabaseEmulator, getDatabase } from 'firebase/database'
 
+const mode = import.meta.env.VITE_FIREBASE_MODE || 'local'
 const projectId = import.meta.env.VITE_FIREBASE_PROJECT || 'demo-machineiot'
-export const emulator = import.meta.env.VITE_FIREBASE_EMULATOR === 'true' || (import.meta.env.DEV && projectId === 'demo-machineiot')
+export const emulator = mode === 'local'
+if (!emulator && (mode !== 'cloud' || projectId.startsWith('demo-') ||
+    import.meta.env.VITE_FIREBASE_EMULATOR === 'true' || !import.meta.env.VITE_FIREBASE_API_KEY ||
+    !import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    !/^https:\/\/[a-z0-9-]+(?:[.][a-z0-9-]+)?[.](?:firebaseio[.]com|firebasedatabase[.]app)\/?$/.test(import.meta.env.VITE_FIREBASE_DATABASE_URL || ''))) {
+  throw new Error('Invalid cloud Firebase configuration. Set the Firebase Web app configuration and disable emulator settings.')
+}
+if (emulator && !projectId.startsWith('demo-')) throw new Error('Local mode requires a demo Firebase project.')
 const app = initializeApp({
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'machineiot-emulator',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || projectId + '.firebaseapp.com',
   databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL || 'https://' + projectId + '-default-rtdb.firebaseio.com',
   projectId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 })
 export const auth = getAuth(app)
 export const realtime = getDatabase(app)

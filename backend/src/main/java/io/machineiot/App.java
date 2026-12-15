@@ -27,27 +27,67 @@ public class App {
         SpringApplication.run(App.class, args);
     }
 
-    @Bean
-    FirebaseApp firebase(@Value("${machineiot.project}") String project,
+    @Bean(destroyMethod = "delete")
+    FirebaseApp firebase(@Value("${machineiot.firebase-mode}") String mode,
+                         @Value("${machineiot.project}") String project,
                          @Value("${machineiot.database}") String database) throws IOException {
-        boolean authEmulator = System.getenv("FIREBASE_AUTH_EMULATOR_HOST") != null;
-        boolean databaseEmulator = System.getenv("FIREBASE_DATABASE_EMULATOR_HOST") != null;
-        if (!project.startsWith("demo-") && (authEmulator || databaseEmulator)) {
-            throw new IllegalArgumentException("Firebase emulators require a demo project");
-        }
-        boolean emulator = project.startsWith("demo-") && authEmulator;
-        GoogleCredentials credentials = emulator
+        validateFirebase(mode, project, database, System.getenv());
+        GoogleCredentials credentials = "local".equals(mode)
                 ? GoogleCredentials.create(new AccessToken("owner", Date.from(Instant.now().plusSeconds(86400 * 365))))
                 : GoogleCredentials.getApplicationDefault();
         return FirebaseApp.initializeApp(FirebaseOptions.builder().setProjectId(project)
                 .setDatabaseUrl(database).setCredentials(credentials).build());
     }
 
-    @Bean FirebaseAuth auth(FirebaseApp app) { return FirebaseAuth.getInstance(app); }
+    static void validateFirebase(String mode, String project, String database, java.util.Map<String, String> environment) {
+        boolean authEmulator = environment.containsKey("FIREBASE_AUTH_EMULATOR_HOST");
+        boolean databaseEmulator = environment.containsKey("FIREBASE_DATABASE_EMULATOR_HOST");
+        if ("local".equals(mode)) {
+            if (!project.matches("demo-[a-z0-9-]+") || !authEmulator
+                    || environment.get("FIREBASE_AUTH_EMULATOR_HOST").isBlank()
+                    || (databaseEmulator && environment.get("FIREBASE_DATABASE_EMULATOR_HOST").isBlank())
+                    || (!databaseEmulator && !"false".equalsIgnoreCase(environment.get("RTDB_ENABLED")))) {
+                throw new IllegalArgumentException("Local Firebase requires a demo project and explicit emulator hosts");
+            }
+        } else if (!"cloud".equals(mode)) {
+            throw new IllegalArgumentException("FIREBASE_MODE must be local or cloud");
+        } else if (!project.matches("[a-z][a-z0-9-]{4,28}[a-z0-9]") || project.startsWith("demo-")
+                || authEmulator || databaseEmulator
+                || !database.matches("https://[a-z0-9-]+(?:[.][a-z0-9-]+)?[.](?:firebaseio[.]com|firebasedatabase[.]app)/?")) {
+            throw new IllegalArgumentException("Cloud Firebase requires a real project, HTTPS database URL and no emulator variables");
+        }
+    }
 
     @Bean
-    FirebaseDatabase realtime(FirebaseApp app) {
-        return FirebaseDatabase.getInstance(app);
+    FirebaseAuth auth(FirebaseApp app, @Value("${machineiot.firebase-mode}") String mode)
+            throws com.google.firebase.auth.FirebaseAuthException {
+        FirebaseAuth auth = FirebaseAuth.getInstance(app);
+        if ("cloud".equals(mode)) auth.listUsers(null, 1);
+        return auth;
+    }
+
+    @Bean
+    FirebaseDatabase realtime(FirebaseApp app, @Value("${machineiot.firebase-mode}") String mode) throws Exception {
+        FirebaseDatabase database = FirebaseDatabase.getInstance(app);
+        if ("cloud".equals(mode)) {
+            var ready = new java.util.concurrent.CompletableFuture<Void>();
+            var probe = database.getReference("_machineiot_connection_check");
+            var listener = new com.google.firebase.database.ValueEventListener() {
+                @Override public void onDataChange(com.google.firebase.database.DataSnapshot snapshot) {
+                    ready.complete(null);
+                }
+                @Override public void onCancelled(com.google.firebase.database.DatabaseError error) {
+                    ready.completeExceptionally(error.toException());
+                }
+            };
+            probe.addListenerForSingleValueEvent(listener);
+            try {
+                ready.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                probe.removeEventListener(listener);
+            }
+        }
+        return database;
     }
 
     @Bean

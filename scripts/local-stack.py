@@ -169,17 +169,37 @@ def config():
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
                 value = value[1:-1]
             os.environ[key] = value
+    mode = os.environ.setdefault("FIREBASE_MODE", "local")
     project = os.environ.get("FIREBASE_PROJECT", "demo-machineiot")
-    if not re.fullmatch(r"demo-[a-z0-9-]+", project):
-        raise StackError("FIREBASE_PROJECT must name a local demo-* Firebase project.")
     expected = {
-        "SERVER_PORT": "8086", "AI_URL": LOCAL + ":8100",
-        "FRONTEND_ORIGIN": WEB, "FIREBASE_AUTH_EMULATOR_HOST": "127.0.0.1:9099",
-        "FIREBASE_DATABASE_EMULATOR_HOST": "127.0.0.1:9000",
-        "FIREBASE_DATABASE_URL": f"https://{project}-default-rtdb.firebaseio.com",
+        "SERVER_PORT": "8086", "AI_URL": LOCAL + ":8100", "FRONTEND_ORIGIN": WEB,
         "API_URL": "http://localhost:8086", "RTDB_ENABLED": "true",
-        "VITE_FIREBASE_PROJECT": project, "VITE_FIREBASE_EMULATOR": "true",
+        "VITE_FIREBASE_PROJECT": project, "VITE_FIREBASE_MODE": mode,
     }
+    if mode == "local":
+        if not re.fullmatch(r"demo-[a-z0-9-]+", project):
+            raise StackError("Local FIREBASE_PROJECT must name a demo-* project.")
+        expected.update({
+            "FIREBASE_AUTH_EMULATOR_HOST": "127.0.0.1:9099",
+            "FIREBASE_DATABASE_EMULATOR_HOST": "127.0.0.1:9000",
+            "FIREBASE_DATABASE_URL": f"https://{project}-default-rtdb.firebaseio.com",
+            "VITE_FIREBASE_EMULATOR": "true",
+            "VITE_FIREBASE_DATABASE_URL": f"https://{project}-default-rtdb.firebaseio.com",
+        })
+    elif mode == "cloud":
+        database = os.environ.get("FIREBASE_DATABASE_URL", "")
+        if (project.startswith("demo-") or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
+                or not re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)?[.](?:firebaseio[.]com|firebasedatabase[.]app)/?", database)):
+            raise StackError("Set the cloud FIREBASE_PROJECT and Firebase HTTPS database URL.")
+        for key in ("FIREBASE_AUTH_EMULATOR_HOST", "FIREBASE_DATABASE_EMULATOR_HOST"):
+            if os.environ.pop(key, ""):
+                raise StackError(f"Unset {key} for cloud mode.")
+        if not all(os.environ.get(key) for key in ("VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_APP_ID")):
+            raise StackError("Set the Firebase Web app configuration for cloud mode.")
+        expected.update({"VITE_FIREBASE_DATABASE_URL": database, "VITE_FIREBASE_EMULATOR": "false",
+                         "DEMO_ENABLED": "false"})
+    else:
+        raise StackError("FIREBASE_MODE must be local or cloud.")
     for key, value in expected.items():
         if os.environ.get(key, value) != value:
             raise StackError(f"{key} does not match the local stack configuration. See README.md.")
@@ -190,6 +210,10 @@ def config():
     if not all(os.environ.get(key) for key in ("DB_PASSWORD", "AI_KEY")):
         raise StackError("Set DB_PASSWORD and AI_KEY in .env using your existing credentials.")
     return project
+
+
+def stack_services(session):
+    return SERVICES[1:-1] if session.get("mode") == "cloud" else SERVICES[1:]
 
 
 def java17():
@@ -309,7 +333,16 @@ def mysql_volume(docker, container):
 
 def mysql_users(docker):
     tables = mysql_query(docker, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()")
-    uids = set(mysql_query(docker, "SELECT uid FROM users")) if "users" in tables else set()
+    uids = set()
+    if "users" in tables:
+        has_origin = mysql_query(docker, """
+            SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='identity_origin'
+            """)
+        clause = " WHERE identity_origin='local'" if has_origin else ""
+        uids = set(mysql_query(docker, "SELECT uid FROM users" + clause))
+        if has_origin and not uids and mysql_query(docker, "SELECT 1 FROM users WHERE identity_origin='cloud' LIMIT 1"):
+            return uids, False
     populated = bool(uids) or any(
         mysql_query(docker, f"SELECT 1 FROM {table} LIMIT 1")
         for table in ("companies", "machines", "devices", "sensor_readings") if table in tables
@@ -495,7 +528,7 @@ def stop_stack(session):
     for name in SERVICES[:-1]:
         stop_worker(session, name, timeout=90 if name == "demo" else 45)
     directory = service_dir(session, "firebase")
-    if directory.is_dir():
+    if session.get("mode") != "cloud" and directory.is_dir():
         if session.get("import_verified"):
             uids, _ = mysql_users(docker)
             record = stage_firebase_snapshot(session, uids)
@@ -530,12 +563,14 @@ def build_backend(maven):
 
 
 def start_stack(project):
+    mode = os.environ.get("FIREBASE_MODE", "local")
+    local = mode == "local"
     if ACTIVE.exists():
         session = load(ACTIVE)
-        if (session["project"] == project and
-                all(running(service_dir(session, name)) for name in SERVICES[1:])):
+        if (session["project"] == project and session.get("mode", "local") == mode and
+                all(running(service_dir(session, name)) for name in stack_services(session))):
             try:
-                wait_for("the existing stack", lambda: firebase_ready(project) and
+                wait_for("the existing stack", lambda: (not local or firebase_ready(project)) and
                          http(LOCAL + ":8100/health").get("status") == "up" and
                          http(HEALTH).get("database") == 1 and frontend_ready(), 8)
             except StackError as error:
@@ -549,14 +584,14 @@ def start_stack(project):
     java = java17()
     node = executable("node")
     maven = executable("mvn.cmd" if WINDOWS else "mvn")
-    cli = firebase_cli()
-    for port in (9099, 9000, 8100, 8086, 5173):
+    cli = firebase_cli() if local else None
+    for port in ((9099, 9000) if local else ()) + (8100, 8086, 5173):
         available_port(port)
     docker, endpoint = docker_engine()
     if not mysql_container(docker):
         available_port(3306)
     jar = build_backend(maven)
-    session = {"run": uuid4().hex, "project": project, "endpoint": endpoint,
+    session = {"run": uuid4().hex, "project": project, "mode": mode, "endpoint": endpoint,
                "stop_mysql": not bool(mysql_container(docker))}
     run_dir(session).mkdir(parents=True)
     save(ACTIVE, session)
@@ -579,16 +614,17 @@ def start_stack(project):
         session["volume"] = mysql_volume(docker, container)
         session["volume"]["server"] = mysql_query(docker, "SELECT @@server_uuid")[0]
         save(ACTIVE, session)
-        uids, populated = mysql_users(docker)
-        folder = imported_snapshot(session, uids, populated)
-        say("Starting Firebase Authentication and Realtime Database.")
-        firebase = launch_firebase(session, folder, node, cli)
-        wait_for("Firebase Auth and Realtime Database", lambda: firebase_ready(project), 180, firebase)
-        expected_users = snapshot_users(folder, project) if folder is not None else uids
-        if not expected_users.issubset({user["localId"] for user in auth_users(project)}):
-            raise StackError("Firebase did not load all accounts from the matching export.")
-        session["import_verified"] = True
-        save(ACTIVE, session)
+        if local:
+            uids, populated = mysql_users(docker)
+            folder = imported_snapshot(session, uids, populated)
+            say("Starting Firebase Authentication and Realtime Database.")
+            firebase = launch_firebase(session, folder, node, cli)
+            wait_for("Firebase Auth and Realtime Database", lambda: firebase_ready(project), 180, firebase)
+            expected_users = snapshot_users(folder, project) if folder is not None else uids
+            if not expected_users.issubset({user["localId"] for user in auth_users(project)}):
+                raise StackError("Firebase did not load all accounts from the matching export.")
+            session["import_verified"] = True
+            save(ACTIVE, session)
         say("Starting the Python AI service on port 8100.")
         ai = launch(session, "ai", [PYTHON, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
                                     "--port", "8100"], ROOT / "ai-service")
@@ -789,7 +825,8 @@ def supervise(directory, name, cwd, args):
 def recover_stale_state(session):
     if any(running(service_dir(session, name)) for name in SERVICES):
         raise StackError("A MachineIOT worker is still active. Use normal shutdown.")
-    for port in (9099, 9000, 8100, 8086, 5173):
+    local = session.get("mode", "local") == "local"
+    for port in ((9099, 9000) if local else ()) + (8100, 8086, 5173):
         available_port(port)
     docker, endpoint = docker_engine(launch=False)
     container = mysql_container(docker, all_states=True)
@@ -801,15 +838,16 @@ def recover_stale_state(session):
     volume["server"] = mysql_query(docker, "SELECT @@server_uuid")[0]
     if volume != session.get("volume"):
         raise StackError("The current MySQL volume does not match the stale run.")
-    uids, populated = mysql_users(docker)
-    record = stage_firebase_snapshot(session, uids)
-    if record is not None:
-        save(SNAPSHOT, record)
-    else:
-        if not populated and not uids:
-            imported_snapshot(session, uids, False)
+    if local:
+        uids, populated = mysql_users(docker)
+        record = stage_firebase_snapshot(session, uids)
+        if record is not None:
+            save(SNAPSHOT, record)
         else:
-            imported_snapshot(session, uids, True)
+            if not populated and not uids:
+                imported_snapshot(session, uids, False)
+            else:
+                imported_snapshot(session, uids, True)
     destination = run_dir(session) / ("recovered-active-" + uuid4().hex + ".json")
     ACTIVE.rename(destination)
     say("Archived stale launcher state. Existing MySQL and Firebase exports were preserved. Run start.bat.")
@@ -821,7 +859,7 @@ def keep_manager_visible(session):
     say("Keep this window open while using MachineIOT. Run stop.bat from another window for graceful shutdown.")
     try:
         while ACTIVE.exists() and load(ACTIVE).get("run") == session["run"]:
-            failed = [name for name in SERVICES[1:] if not running(service_dir(session, name))]
+            failed = [name for name in stack_services(session) if not running(service_dir(session, name))]
             if failed:
                 raise StackError("Managed service exited: " + ", ".join(failed) + ". Check logs and run stop.bat.")
             time.sleep(2)
@@ -843,14 +881,14 @@ def main(action):
         project = config()
         if action in ("stop", "recover"):
             session = load(ACTIVE)
-            if session["project"] != project:
+            if session["project"] != project or session.get("mode", "local") != os.environ["FIREBASE_MODE"]:
                 raise StackError("Restore the Firebase project used at startup before stopping MachineIOT.")
             if action == "recover":
                 recover_stale_state(session)
             else:
                 stop_stack(session)
             return
-        if action == "demo" and os.environ.get("DEMO_ENABLED", "").lower() != "true":
+        if action == "demo" and (os.environ["FIREBASE_MODE"] != "local" or os.environ.get("DEMO_ENABLED", "").lower() != "true"):
             raise StackError("Set DEMO_ENABLED=true in the local .env to run the synthetic publisher.")
         session = start_stack(project)
         if action == "demo":

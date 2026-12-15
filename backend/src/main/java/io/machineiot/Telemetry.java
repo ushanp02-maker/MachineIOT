@@ -33,11 +33,13 @@ class Telemetry {
     private final boolean rtdbEnabled;
     private final int staleSeconds;
     private final int retentionDays;
+    private final String cloudProject;
     private final Map<String, long[]> limits = new HashMap<>();
 
     Telemetry(Data data, FirebaseDatabase realtime, @Value("${machineiot.demo}") boolean demo,
               @Value("${machineiot.stale-seconds}") int staleSeconds, @Value("${machineiot.retention-days}") int retentionDays,
-              @Value("${machineiot.rtdb-enabled}") boolean rtdbEnabled) {
+              @Value("${machineiot.rtdb-enabled}") boolean rtdbEnabled,
+              @Value("${machineiot.firebase-mode}") String mode, @Value("${machineiot.project}") String project) {
         this.data = data;
         this.sql = data.sql;
         this.realtime = realtime;
@@ -46,6 +48,7 @@ class Telemetry {
         this.rtdbEnabled = rtdbEnabled;
         this.staleSeconds = staleSeconds;
         this.retentionDays = retentionDays;
+        this.cloudProject = "cloud".equals(mode) ? project : null;
     }
 
     @GetMapping("/devices")
@@ -391,10 +394,15 @@ class Telemetry {
     void publish() throws Exception {
         if (!rtdbEnabled) return;
         Timestamp cutoff = Timestamp.from(Instant.now().minusSeconds(2));
-        var pending = sql.queryForList("""
+        var pending = cloudProject == null ? sql.queryForList("""
             SELECT company_id,device_id,MAX(ingested_at) AS through FROM sensor_readings WHERE NOT published AND ingested_at<=?
             GROUP BY company_id,device_id ORDER BY through LIMIT 20
-            """, cutoff);
+            """, cutoff) : sql.queryForList("""
+            SELECT r.company_id,r.device_id,MAX(r.ingested_at) AS through FROM sensor_readings r
+            LEFT JOIN firebase_cloud_publications p ON p.project_id=? AND p.company_id=r.company_id AND p.device_id=r.device_id
+            WHERE r.ingested_at<=? AND (p.published_through IS NULL OR r.ingested_at>p.published_through)
+            GROUP BY r.company_id,r.device_id ORDER BY through LIMIT 20
+            """, cloudProject, cutoff);
         for (var device : pending) {
             Object company = device.get("company_id");
             Object id = device.get("device_id");
@@ -407,8 +415,16 @@ class Telemetry {
             status.put("active", latest.get("active"));
             realtime.getReference("companies/" + company + "/devices/" + id).updateChildrenAsync(Map.of(
                     "latest", data.parse(latest.get("payload")), "status", status)).get(4, TimeUnit.SECONDS);
-            sql.update("UPDATE sensor_readings SET published=TRUE WHERE company_id=? AND device_id=? AND ingested_at<=?",
-                    company, id, device.get("through"));
+            if (cloudProject == null) {
+                sql.update("UPDATE sensor_readings SET published=TRUE WHERE company_id=? AND device_id=? AND ingested_at<=?",
+                        company, id, device.get("through"));
+            } else {
+                sql.update("""
+                    INSERT INTO firebase_cloud_publications(project_id,company_id,device_id,published_through)
+                    VALUES (?,?,?,?) AS receipt
+                    ON DUPLICATE KEY UPDATE published_through=GREATEST(firebase_cloud_publications.published_through,receipt.published_through)
+                    """, cloudProject, company, id, device.get("through"));
+            }
         }
     }
 
@@ -446,8 +462,20 @@ class Telemetry {
 
     @Scheduled(fixedDelay = 3600000, initialDelay = 3600000)
     void retention() {
-        if (retentionDays > 0) sql.update("""
+        if (retentionDays <= 0) return;
+        var cutoff = Timestamp.from(Instant.now().minusSeconds(retentionDays * 86400L));
+        if (cloudProject != null && rtdbEnabled) {
+            sql.update("""
+                DELETE FROM sensor_readings WHERE ingested_at < ? AND EXISTS (
+                    SELECT 1 FROM firebase_cloud_publications p WHERE p.project_id=?
+                    AND p.company_id=sensor_readings.company_id AND p.device_id=sensor_readings.device_id
+                    AND p.published_through>=sensor_readings.ingested_at
+                ) LIMIT 10000
+                """, cutoff, cloudProject);
+            return;
+        }
+        sql.update("""
             DELETE FROM sensor_readings WHERE (published OR ?) AND ingested_at < ? LIMIT 10000
-            """, !rtdbEnabled, Timestamp.from(Instant.now().minusSeconds(retentionDays * 86400L)));
+            """, !rtdbEnabled, cutoff);
     }
 }

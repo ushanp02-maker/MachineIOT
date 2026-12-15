@@ -67,7 +67,7 @@ function AuthPage({ mode, user }: { mode: 'login' | 'register' | 'reset' | 'join
     <main className="auth-main"><Link className="mobile-brand" to="/"><Brand /></Link><div className="auth-card">
       <h1>{title}</h1>{emulator && <div className="pill">Local Firebase emulator</div>}
       {note && <p className="success" role="status">{note}</p>}
-      {user && !user.emailVerified ? <div className="verify"><p>Verify {user.email} using the link sent to your inbox. In emulator mode, open the verification URL printed in the Firebase terminal.</p>
+      {user && !user.emailVerified ? <div className="verify"><p>Verify {user.email} using the link sent to your inbox.{emulator && ' In emulator mode, open the verification URL printed in the Firebase terminal.'}</p>
         <Action run={async () => { await sendEmailVerification(user); setNote('Verification link sent.') }}>Resend verification</Action>
         <Action run={async () => { await user.reload(); await user.getIdToken(true); window.location.reload() }}>I verified my email</Action>
         <Action run={() => signOut(auth)}>Sign out</Action></div> :

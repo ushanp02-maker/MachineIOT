@@ -16,11 +16,14 @@ class Workspace {
     private final JdbcTemplate sql;
     private final Telemetry telemetry;
     private final int machineLimit;
-    Workspace(Data data, Telemetry telemetry, @Value("${machineiot.machine-limit}") int machineLimit) {
+    private final String identityOrigin;
+    Workspace(Data data, Telemetry telemetry, @Value("${machineiot.machine-limit}") int machineLimit,
+              @Value("${machineiot.firebase-mode}") String mode) {
         this.data = data;
         this.sql = data.sql;
         this.telemetry = telemetry;
         this.machineLimit = machineLimit;
+        this.identityOrigin = mode;
     }
 
     @GetMapping("/health")
@@ -36,7 +39,8 @@ class Workspace {
     }
 
     private void ensureUser(FirebaseToken token) {
-        sql.update("INSERT IGNORE INTO users(uid,email) VALUES (?,?)", token.getUid(), token.getEmail());
+        sql.update("INSERT IGNORE INTO users(uid,email,identity_origin) VALUES (?,?,?)",
+                token.getUid(), token.getEmail(), identityOrigin);
         data.one("SELECT uid FROM users WHERE uid=? AND active", token.getUid());
     }
 

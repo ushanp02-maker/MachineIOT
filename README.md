@@ -49,6 +49,10 @@ npx --yes firebase-tools@14.7.0 --version
 
 Keep the local endpoints from `.env.example`. The launchers use MySQL on 3306, Firebase Auth on 9099, Realtime Database on 9000, FastAPI on 8100, Spring Boot on 8086, and Vite on 5173. Use `NAME=value` entries for the existing credentials. Startup builds the backend with Maven and reuses the local package caches. The first run can download uncached Maven artifacts, the MySQL image, and the Firebase Realtime Database emulator.
 
+### Firebase cloud mode
+
+Local Firebase emulators are the default. To connect to Google Firebase, configure a project, provision existing user identities and choose `FIREBASE_MODE=cloud`. The same Windows launchers continue to manage the other services. [Firebase setup, migration and verification](docs/firebase-cloud.md)
+
 ### Preserve existing Firebase and MySQL data
 
 Keep the Compose MySQL volume, the Firebase exports, and `.env` together. For a checkout previously run by hand, place a complete export of its corresponding Auth and Realtime Database emulators in `.firebase/`. If those emulators are still running, export to an empty directory before stopping them. Substitute your existing Firebase project ID if it differs from the template.

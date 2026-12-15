@@ -74,3 +74,30 @@ while True: time.sleep(.1)
         assert not thread.is_alive()
         assert json.loads((directory / "exit.json").read_text())["clean"]
     assert pids[0] != pids[1]
+
+
+def test_stack_configuration_keeps_local_default_and_skips_cloud_emulators(tmp_path, monkeypatch):
+    monkeypatch.setattr(stack, "ROOT", tmp_path)
+    monkeypatch.setattr(stack.os, "environ", {})
+    env = tmp_path / ".env"
+    env.write_text("DB_PASSWORD=test\nAI_KEY=test\n")
+    assert stack.config() == "demo-machineiot"
+    assert stack.os.environ["FIREBASE_AUTH_EMULATOR_HOST"] == "127.0.0.1:9099"
+    assert stack.stack_services({})[-1] == "firebase"
+
+    monkeypatch.setattr(stack.os, "environ", {})
+    env.write_text("""DB_PASSWORD=test
+AI_KEY=test
+FIREBASE_MODE=cloud
+FIREBASE_PROJECT=coursework-machine
+FIREBASE_DATABASE_URL=https://coursework-machine-default-rtdb.firebaseio.com
+VITE_FIREBASE_API_KEY=test
+VITE_FIREBASE_AUTH_DOMAIN=coursework-machine.firebaseapp.com
+VITE_FIREBASE_APP_ID=test
+FIREBASE_AUTH_EMULATOR_HOST=
+FIREBASE_DATABASE_EMULATOR_HOST=
+""")
+    assert stack.config() == "coursework-machine"
+    assert "FIREBASE_AUTH_EMULATOR_HOST" not in stack.os.environ
+    assert stack.os.environ["VITE_FIREBASE_MODE"] == "cloud"
+    assert stack.stack_services({"mode": "cloud"}) == ("frontend", "backend", "ai")
