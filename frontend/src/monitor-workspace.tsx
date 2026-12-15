@@ -5,15 +5,11 @@ import { ACOUSTIC_PROFILE, clock, machineStatus, metrics, usesCurrentAcoustics, 
 import { Action, Badge, Empty, ErrorBox, Page, Panel, Records, useData } from './ui'
 import { Chart, download, merge, PredictionList, RiskSummary, useLive } from './monitor'
 import { api } from './api'
-import { HealthHistoryPanel } from './HealthHistoryPanel'
-import { SensorDataQualityPanel } from './SensorDataQualityPanel'
-import { FaultFrequencyPanel } from './FaultFrequencyPanel'
 
 export const ranges = [
   { label: 'Live', seconds: 900 }, { label: '15 minutes', seconds: 900 },
   { label: '1 hour', seconds: 3600 }, { label: '24 hours', seconds: 86400 },
   { label: '7 days', seconds: 604800 },
-  { label: '14 days', seconds: 1209600 },
 ]
 
 export function readingPath(machine: string, seconds: number, now: number) {
@@ -142,14 +138,6 @@ function LiveDashboard({ company, machine }: { company: Membership; machine?: Ma
         </div>
       })}</div>
       <Trend {...trend} readings={readings} baseline={baseline.data} />
-      {!trend.history.loading && !trend.history.error && (
-        <SensorDataQualityPanel
-          readings={readings}
-          machineId={machine.id}
-          synthetic={Boolean(machine.synthetic)}
-          rangeLabel={ranges[trend.range].label}
-        />
-      )}
       <Panel title="Machine baseline and condition" action={<Link className="button secondary small" to={'/calibration?machine=' + machine.id}>Manage baseline</Link>}>
         <div className="callout">
           <p><Badge>{baselineState === 'Baseline ready' && showScore && prediction?.result.healthScore != null ? 'Monitoring' : baselineState}</Badge> {baseline.data?.mode}</p>
@@ -211,19 +199,6 @@ export function History({ company }: { company: Membership }) {
         }))} columns={[[ 'time_at','Measured'],['temperature','Temperature (°C)'],['vibration','Vibration (m/s² RMS)'],['acoustic','Acoustic (relative RMS)'],['source','Source']]} />
       </Panel>
       <Panel title="Detected fault events"><Records rows={faults.data || []} columns={[[ 'condition_name','Condition'],['created_at','Detected']]} /></Panel>
-      {!faults.loading && !faults.error && faults.data && (
-        <FaultFrequencyPanel
-          key={machine.id}
-          rows={faults.data}
-        />
-      )}
-      {!predictions.loading && !predictions.error && predictions.data && (
-        <HealthHistoryPanel
-          predictions={predictions.data}
-          machineId={machine.id}
-          synthetic={Boolean(machine.synthetic)}
-        />
-      )}
       <PredictionList predictions={predictions.data || []} />
       <Panel title="Completed maintenance"><Records rows={records.data || []} columns={columns} /></Panel>
     </>}
