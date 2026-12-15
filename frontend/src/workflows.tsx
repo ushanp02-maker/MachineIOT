@@ -1,3 +1,4 @@
+import { MaintenanceMachinePicker } from './MaintenanceMachinePicker'
 import { MaintenancePerformancePanel } from './MaintenancePerformancePanel'
 import { MaintenanceCountdownPanel } from './MaintenanceCountdownPanel'
 import { ReportCoverage } from './ReportCoveragePanel'
@@ -114,7 +115,11 @@ export function Maintenance({ company, profile, section }: { company: Membership
   const employees = useData<RecordRow[]>(section === 'tasks' && company.role === 'ADMIN' ? '/employees' : '', company.id)
   const predictions = useData<Prediction[]>(section === 'tasks' && company.role === 'ADMIN' ? '/predictions' : '', company.id)
   const [suggestion, setSuggestion] = useState('')
+  const [createFormKey, setCreateFormKey] = useState(0)
   const [selected, setSelected] = useState<RecordRow>()
+  const [editingTask, setEditingTask] = useState<RecordRow>()
+  const [deletingTask, setDeletingTask] = useState('')
+  const [taskActionError, setTaskActionError] = useState('')
   const admin = company.role === 'ADMIN'
   const items = tasks.data || []
   const [recordSearch, setRecordSearch] = useState('')
@@ -182,7 +187,7 @@ export function Maintenance({ company, profile, section }: { company: Membership
   }
 
   const proposed = predictions.data?.filter(p => p.result.actions.length).filter((p, i, list) => list.findIndex(other => other.machine_id === p.machine_id) === i) || []
-  const picked = proposed.find(p => p.id === suggestion)
+  const picked = proposed.find(p => p.machine_id === suggestion)
   return <Page title={section === 'calendar' ? 'Maintenance calendar' : section === 'records' ? 'Maintenance records' : 'Maintenance tasks'}
     description={section === 'calendar' ? 'Upcoming and completed work grouped by scheduled date.' : 'Track inspections, repairs, and servicing for company assets.'}>
     <ErrorBox error={tasks.error} />
@@ -214,23 +219,47 @@ export function Maintenance({ company, profile, section }: { company: Membership
       ))}
     </div>}
 
-    {section === 'tasks' && !tasks.loading && !tasks.error && tasks.data && (
-      <MaintenanceCountdownPanel rows={items} />
-    )}
 
-    {section === 'tasks' && !tasks.loading && !tasks.error && tasks.data && <MaintenancePerformancePanel key={company.id} rows={items} />}
 
-    {section === 'tasks' && admin && <Panel title="Create maintenance task">
-      {proposed.length > 0 && <div className="filters"><label className="field">Suggested from prediction<select value={suggestion} onChange={event => setSuggestion(event.target.value)}>
-        <option value="">Create manually</option>{proposed.map(p => <option key={p.id} value={p.id}>{p.name} · {p.result.actions[0]}</option>)}</select></label></div>}
-      <ActionForm key={suggestion} label="Create task" submit={async fields => { await api('/tasks', company.id, 'POST', fields); tasks.refresh() }}>
-        <Field label="Task title" name="title" initial={picked?.result.actions[0]} required />
-        <Field label="Machine" name="machineId" initial={picked?.machine_id} options={[[ '', 'Select a machine'],...(assets.data || []).map(m => [m.id,m.name] as [string,string])]} required />
-        <Field label="Priority" name="priority" initial="NORMAL" options={['LOW','NORMAL','HIGH','URGENT'].map(p => [p,p])} />
-        <Field label="Due date" name="dueDate" type="date" />
-        <Field label="Technician" name="assignee" options={[[ '', 'Unassigned'],...(employees.data || []).filter(e => e.active && e.role !== 'VIEWER').map(e => [String(e.uid),String(e.email)] as [string,string])]} />
-      </ActionForm>
-    </Panel>}
+    {section === 'tasks' && admin &&
+      <Panel title="Create maintenance task">
+        <div className="maintenance-create">
+          <ActionForm key={createFormKey} label="Create task" submit={async fields => {
+            if (!fields.machineId) {
+              throw new Error('Select a registered machine.')
+            }
+            await api('/tasks', company.id, 'POST', fields)
+            setSuggestion('')
+            setCreateFormKey(key => key + 1)
+            tasks.refresh()
+          }}>
+            <MaintenanceMachinePicker
+              machines={assets.data || []}
+              onSelect={setSuggestion} />
+
+            <label className="field">
+              Task title
+              <input name="title"
+                placeholder="Enter maintenance task..."
+                required maxLength={160} />
+              {picked && <small style={{ color: '#64748b' }}>
+                AI suggestion: {picked.result.actions[0]}
+              </small>}
+            </label>
+
+            <Field label="Priority" name="priority"
+              initial="NORMAL"
+              options={['LOW','NORMAL','HIGH','URGENT'].map(p => [p,p])} />
+
+            <Field label="Due date" name="dueDate" type="date" />
+
+            <Field label="Technician" name="assignee"
+              options={[[ '', 'Unassigned'],...(employees.data || [])
+                .filter(e => e.active && e.role !== 'VIEWER')
+                .map(e => [String(e.uid),String(e.email)] as [string,string])]} />
+          </ActionForm>
+        </div>
+      </Panel>}
     {section === 'calendar' ? <Panel title="Scheduled work">
       {items.some(row => row.due_date) ? [...new Set(items.filter(row => row.due_date).map(row => String(row.due_date)))].sort().map(day =>
         <div className="calendar-day" key={day}><h3>{day}</h3><Records rows={items.filter(row => row.due_date === day)} columns={[[ 'title','Task'],['machine_name','Machine'],['status','Status'],['technician','Technician']]} /></div>) : <Empty>No scheduled work.</Empty>}
@@ -362,13 +391,143 @@ export function Maintenance({ company, profile, section }: { company: Membership
         ? <Empty>{items.length ? 'No matching maintenance tasks.' : 'No maintenance tasks.'}</Empty>
         : <Records rows={section === 'records' ? filteredRecords : filteredTasks} columns={section === 'records' ? [[ 'machine_name','Machine'],['title','Task'],['kind','Work type'],['notes','Notes'],['created_at','Recorded']] :
         [[ 'title','Task'],['machine_name','Machine'],['priority','Priority'],['due_date','Due date'],['status','Status'],['technician','Technician']]}
-        actions={section === 'tasks' && company.role !== 'VIEWER' ? row => row.status !== 'COMPLETED' && (admin || row.assignee === profile.uid) && <button className="button secondary small" onClick={() => setSelected(row)}>Update</button> : undefined} />}
+        actions={section === 'tasks' && company.role !== 'VIEWER' ? row =>
+          row.status !== 'COMPLETED' && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(admin || (company.role === 'TECHNICIAN' &&
+                row.assignee === profile.uid)) &&
+                <button type="button"
+                  className="button secondary small"
+                  onClick={() => {
+                    setEditingTask(admin ? row : undefined)
+                    setSelected(admin ? undefined : row)
+                  }}>Edit</button>}
+
+{admin && <button type="button"
+                className="button secondary small"
+                style={{ color: '#dc2626', borderColor: '#fecaca' }}
+                disabled={Boolean(deletingTask)}
+                onClick={async () => {
+                  if (!window.confirm('Delete task: ' + String(row.title) + '?')) return
+                  setDeletingTask(String(row.id))
+                  setTaskActionError('')
+                  try {
+                    await api('/tasks/' + row.id, company.id, 'DELETE')
+                    setEditingTask(undefined)
+                    setSelected(undefined)
+                    tasks.refresh()
+                  } catch (error) {
+                    setTaskActionError(error instanceof Error ? error.message : 'Delete failed')
+                  } finally {
+                    setDeletingTask('')
+                  }
+                }}>{deletingTask === String(row.id) ? 'Deleting...' : 'Delete'}</button>}
+            </div>
+          ) : undefined} />}
     </Panel>}
+    {section === 'tasks' && !tasks.loading && !tasks.error && tasks.data && (
+      <>
+        <details className="panel" style={{ padding: 18 }}>
+          <summary style={{ fontWeight: 700, cursor: 'pointer' }}>
+            Maintenance Countdown
+          </summary>
+          <div style={{ marginTop: 16 }}>
+            <MaintenanceCountdownPanel rows={items} />
+          </div>
+        </details>
+
+        <details className="panel" style={{ padding: 18 }}>
+          <summary style={{ fontWeight: 700, cursor: 'pointer' }}>
+            Maintenance Performance Summary
+          </summary>
+          <div style={{ marginTop: 16 }}>
+            <MaintenancePerformancePanel key={company.id} rows={items} />
+          </div>
+        </details>
+      </>
+    )}
+
+    {section === 'tasks' && taskActionError &&
+      <div role="alert" style={{ color: '#dc2626', padding: 12 }}>
+        {taskActionError}
+      </div>}
+
+    {section === 'tasks' && (editingTask || selected) &&
+      <div className="maintenance-modal-backdrop">
+        <section className="maintenance-modal"
+          role="dialog" aria-modal="true"
+          aria-label="Edit maintenance task">
+          <div className="maintenance-modal-header">
+            <h2>Edit maintenance task</h2>
+            <button type="button"
+              className="button secondary small"
+              aria-label="Close"
+              onClick={() => {
+                setEditingTask(undefined)
+                setSelected(undefined)
+              }}>Close</button>
+          </div>
+
+          {admin && <div className="maintenance-modal-tabs">
+            <button type="button"
+              className={'button ' + (editingTask ? 'primary' : 'secondary')}
+              onClick={() => {
+                setEditingTask(editingTask || selected)
+                setSelected(undefined)
+              }}>Task details</button>
+
+            <button type="button"
+              className={'button ' + (selected ? 'primary' : 'secondary')}
+              onClick={() => {
+                setSelected(selected || editingTask)
+                setEditingTask(undefined)
+              }}>Work status</button>
+          </div>}
+
+    {section === 'tasks' && admin && editingTask &&
+      <Panel title={'Edit ' + editingTask.title}>
+        <ActionForm key={String(editingTask.id)}
+          label="Save changes"
+          submit={async fields => {
+            await api('/tasks/' + editingTask.id + '/details',
+              company.id, 'PATCH', fields)
+            setEditingTask(undefined)
+            tasks.refresh()
+          }}>
+          <Field label="Task title" name="title"
+            initial={String(editingTask.title ?? '')} required />
+
+          <MaintenanceMachinePicker
+            machines={assets.data || []}
+            initial={String(editingTask.machine_id ?? '')} />
+
+          <Field label="Priority" name="priority"
+            initial={String(editingTask.priority ?? 'NORMAL')}
+            options={['LOW','NORMAL','HIGH','URGENT'].map(p => [p,p])} />
+
+          <Field label="Due date" name="dueDate" type="date"
+            initial={String(editingTask.due_date ?? '').slice(0,10)} />
+
+          <Field label="Technician" name="assignee"
+            initial={String(editingTask.assignee ?? '')}
+            options={[[ '', 'Unassigned'],...(employees.data || [])
+              .filter(e => e.active && e.role !== 'VIEWER')
+              .map(e => [String(e.uid),String(e.email)] as [string,string])]} />
+        </ActionForm>
+
+        <div style={{ padding: '0 18px 18px' }}>
+          <button type="button" className="button secondary"
+            onClick={() => setEditingTask(undefined)}>Cancel</button>
+        </div>
+      </Panel>}
+
     {selected && <Panel title={'Update ' + selected.title}><ActionForm key={String(selected.id)} label="Save task update" submit={async fields => {
       const payload = fields.notes ? fields : { status: fields.status }
       await api('/tasks/' + selected.id, company.id, 'PATCH', payload); setSelected(undefined); tasks.refresh()
     }}><Field label="Status" name="status" initial={selected.status} options={['OPEN','IN_PROGRESS','COMPLETED'].map(s => [s,s.replaceAll('_',' ')])} />
       <Field label="Work type" name="kind" options={['INSPECTION','REPAIR','SERVICE'].map(s => [s,s])} /><Field label="Technician notes" name="notes" type="textarea" /></ActionForm></Panel>}
+        </section>
+      </div>}
   </Page>
 }
 
